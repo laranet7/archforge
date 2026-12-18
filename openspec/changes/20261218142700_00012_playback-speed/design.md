@@ -1,0 +1,3 @@
+# ARQ / FE / UX / SEC
+
+Reutilizar la ref de velocidad del editor y sus mecanismos de animación, sin duplicar estado. Mover el selector único a la barra de modos, disponible antes del cálculo y aun si se colapsan los parámetros móviles. Opciones enumeradas 0,1 / 0,25 / 0,5 / 1 / 2 / 4. Selector HTML con iconos, foco visible, nombre accesible e indicación de velocidad visual; contenido ES/EN. El ritmo afecta únicamente reproducción y cadencia de ticks, no los segundos modelados ni las métricas por segundo. No reiniciar ni recalcular informe de peticiones al modificarlo; no persistir nuevas propiedades ni alterar la API, secretos o permisos. Sin dependencias nuevas.

@@ -10,6 +10,8 @@ const t=inject(translationKey)!
 const {mode,settings,report,busy,playing,clock,error,sound,range,eligibility,selected}=props.lab
 const collapsed=ref(false)
 watch(report,value=>{collapsed.value=!!value})
+const speeds=[.1,.25,.5,1,2,4] as const
+const speedLabel=(value:number)=> String(value).replace('.',t('playbackSpeedDecimal'))+'×'
 const fmt=(n:number|null)=>n===null?'—':Number(n.toFixed(2)).toLocaleString()
 </script>
 <template>
@@ -19,7 +21,15 @@ const fmt=(n:number|null)=>n===null?'—':Number(n.toFixed(2)).toLocaleString()
     <button v-for="m in (['continuous','single','burst'] as const)" :key="m" :class="{active:mode===m}" :aria-pressed="mode===m" @click="mode=m"><UIcon :name="m==='continuous'?'i-lucide-activity':m==='single'?'i-lucide-arrow-left-right':'i-lucide-users'"/>{{t(m==='continuous'?'requestContinuous':m==='single'?'requestSingle':'requestBurst')}}</button>
    </div>
    <span v-if="mode!=='continuous'" class="request-mode-help">{{t('requestModelHint')}}</span>
-   <div v-if="mode!=='continuous'" class="request-header-actions"><UButton v-if="report" class="request-mobile-only" size="xs" color="neutral" variant="ghost" icon="i-lucide-sliders-horizontal" :aria-expanded="!collapsed" @click="collapsed=!collapsed">{{t('requestParameters')}}</UButton><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-git-compare" @click="emit('compare')">{{t('requestCompare')}}</UButton><UButton size="xs" color="neutral" variant="ghost" :icon="sound?'i-lucide-volume-2':'i-lucide-volume-x'" :aria-pressed="sound" :aria-label="t('requestSound')" :title="t('requestSound')" @click="sound=!sound"/></div>
+   <div class="request-header-actions">
+    <label class="request-speed" :title="t('playbackSpeedHint')">
+     <UIcon name="i-lucide-gauge"/><span>{{t('speed')}}</span>
+     <select :value="speed" :aria-label="t('speed')" @change="emit('update:speed',Number(($event.target as HTMLSelectElement).value))">
+      <option v-for="value in speeds" :key="value" :value="value">{{speedLabel(value)}}{{value===1?' · '+t('playbackSpeedNormal'):value===.1?' · '+t('playbackSpeedVerySlow'):''}}</option>
+     </select>
+     <UIcon name="i-lucide-chevron-down" class="request-speed-chevron"/>
+    </label>
+    <template v-if="mode!=='continuous'"><UButton v-if="report" class="request-mobile-only" size="xs" color="neutral" variant="ghost" icon="i-lucide-sliders-horizontal" :aria-expanded="!collapsed" @click="collapsed=!collapsed">{{t('requestParameters')}}</UButton><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-git-compare" @click="emit('compare')">{{t('requestCompare')}}</UButton><UButton size="xs" color="neutral" variant="ghost" :icon="sound?'i-lucide-volume-2':'i-lucide-volume-x'" :aria-pressed="sound" :aria-label="t('requestSound')" :title="t('requestSound')" @click="sound=!sound"/></template></div>
   </div>
   <template v-if="mode!=='continuous'">
    <div class="request-settings" :class="{'mobile-collapsed':collapsed}">
@@ -48,7 +58,6 @@ const fmt=(n:number|null)=>n===null?'—':Number(n.toFixed(2)).toLocaleString()
      <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-step-forward" :title="t('requestStep')" :aria-label="t('requestStep')" @click="lab.step()"/>
      <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :title="t('requestRerun')" :aria-label="t('requestRerun')" @click="lab.rerun()"/>
      <input type="range" :min="range.start" :max="range.end||1" step="any" :value="clock" :aria-label="t('requestTimeline')" @input="lab.stop();lab.seek(Number(($event.target as HTMLInputElement).value))"/>
-     <select :value="speed" :aria-label="t('speed')" @change="emit('update:speed',Number(($event.target as HTMLSelectElement).value))"><option :value=".5">0.5×</option><option :value="1">1×</option><option :value="2">2×</option><option :value="4">4×</option></select>
      <UButton size="xs" color="neutral" variant="outline" icon="i-lucide-list-tree" @click="emit('trace')">{{t('requestTrace')}}</UButton>
     </div>
     <div class="request-legend"><span><i style="background:#60a5fa"/>{{t('requestOutbound')}}</span><span><i style="background:#34d399"/>{{t('requestReturn')}}</span><span><i style="background:#fb7185"/>{{t('requestErrors')}}</span><span><i style="background:#fbbf24"/>{{t('requestBackground')}}</span><small>{{selected?t('requestFocusHint'):t('requestSampleHint')}}</small></div>

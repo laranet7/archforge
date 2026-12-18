@@ -1,0 +1,6 @@
+- [x] PO/ARQ/SEC: alcance de ritmo visual, no cambios de modelo.
+- [x] FE: opciones 0,1× y 0,25×, control compartido antes de ejecutar.
+- [x] UX/LOC: estilo, foco, ES/EN y móvil.
+- [x] CQ/QA: TypeScript, pruebas dominio, build.
+- [x] QA: smoke navegador antes/durante/después, invariancia de resultados, móvil y regresión continua.
+- [ ] PO: aceptación y PR a main.

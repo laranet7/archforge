@@ -12,3 +12,4 @@
 | 00009 | Inicio guiado, plantillas educativas y revisión de arquitectura | Implementado, aceptación e integración API/Docker pendientes |
 | 00010 | Biblioteca de arquitectura y pulido del editor | Implementado, aceptación e integración API/Docker pendientes |
 | 00011 | Ciclo de vida discreto, ida/vuelta, ráfagas, trazas, reproducción y comparación | Implementado, aceptación e integración API/Docker pendientes |
+| 00012 | Selector de velocidad previo a reproducción y ritmos 0,1×/0,25× | Implementado, aceptación pendiente |
