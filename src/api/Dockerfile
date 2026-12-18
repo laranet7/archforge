@@ -2,7 +2,8 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /app
 COPY ArchForge.Api.csproj .
 RUN dotnet restore
-COPY Program.cs .
+# Incluir todos los archivos C# del proyecto, incluida la autenticación.
+COPY *.cs ./
 RUN dotnet publish -c Release -o /out --no-restore
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
