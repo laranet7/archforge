@@ -12,13 +12,17 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AccountDialog: typeof import('./src/components/AccountDialog.vue')['default']
+    ArchitectureReview: typeof import('./src/components/ArchitectureReview.vue')['default']
     AuthShell: typeof import('./src/components/AuthShell.vue')['default']
     ComponentNode: typeof import('./src/components/ComponentNode.vue')['default']
+    ExampleDialog: typeof import('./src/components/ExampleDialog.vue')['default']
     NumberField: typeof import('./src/components/NumberField.vue')['default']
     PlanningLab: typeof import('./src/components/PlanningLab.vue')['default']
+    ProjectHome: typeof import('./src/components/ProjectHome.vue')['default']
     ResilienceLab: typeof import('./src/components/ResilienceLab.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    TemplatePreview: typeof import('./src/components/TemplatePreview.vue')['default']
     TraceInspector: typeof import('./src/components/TraceInspector.vue')['default']
     TrafficEdge: typeof import('./src/components/TrafficEdge.vue')['default']
     UApp: typeof import('./node_modules/@nuxt/ui/dist/runtime/components/App.vue')['default']

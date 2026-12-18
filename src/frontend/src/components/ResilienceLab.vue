@@ -7,7 +7,7 @@ import {labModel,labs,type LabId,type Experiment} from '../domain/resilience-lab
 import {translationKey} from './context'
 import type {Key} from '../locales/dict'
 const props=defineProps<{model:Model;initialTab:'library'|'faults'}>()
-const emit=defineEmits<{close:[];update:[Model];create:[Model,string]}>()
+const emit=defineEmits<{close:[];update:[Model];create:[Model,string];info:[LabId]}>()
 const t=inject(translationKey)!,dialog=ref<HTMLDialogElement|null>(null),tab=ref(props.initialTab),draft=ref(ingest(props.model)),error=ref(''),notice=ref('')
 const schedule=ref<FaultEvent[]>((draft.value.faults??[]).map(cleanFault))
 const form=ref<FaultEvent>({id:'',targetType:'node',targetId:draft.value.nodes[0]?.id??'',kind:'outage',startSec:5,durationSec:5,value:100})
@@ -69,7 +69,7 @@ onBeforeUnmount(cancelWork)
        <template v-else-if="id==='breaker'"><span class="preset-node"><UIcon name="i-lucide-server"/></span><i/><span class="preset-node bad-node"><UIcon name="i-lucide-shield-alert"/></span><i class="broken"/><span class="preset-node"><UIcon name="i-lucide-database"/></span></template>
        <template v-else><span class="preset-node"><UIcon :name="labKeys[id].icon"/></span><i/><div class="preset-branches"><span class="preset-node"><UIcon name="i-lucide-database"/></span><span class="preset-node" :class="{'bad-node':id==='shards'}"><UIcon name="i-lucide-database"/></span><span class="preset-node"><UIcon name="i-lucide-database"/></span></div></template>
       </div>
-      <div class="lab-preset-body"><h3>{{t(labKeys[id].title)}}</h3><p class="hint">{{t(labKeys[id].hint)}}</p><UButton color="primary" variant="outline" icon="i-lucide-play" size="sm" @click="openLab(id)">{{t('openLabScenario')}}</UButton></div>
+      <div class="lab-preset-body"><h3>{{t(labKeys[id].title)}}</h3><p class="hint">{{t(labKeys[id].hint)}}</p><UButton color="neutral" variant="ghost" icon="i-lucide-info" size="sm" @click="emit('info',id)">{{t('exampleInfo')}}</UButton><UButton color="primary" variant="outline" icon="i-lucide-play" size="sm" @click="openLab(id)">{{t('openLabScenario')}}</UButton></div>
      </article>
     </div>
    </section>

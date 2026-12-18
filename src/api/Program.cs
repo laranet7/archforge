@@ -132,10 +132,11 @@ internal static class WorkspaceDocument
     static bool Graph(JsonElement container)
     {
         if (!Object(container, "model", out var model) || !Version(model, 1) || !Text(model, "title", out _) ||
+            (model.TryGetProperty("exampleId", out var example) && (example.ValueKind != JsonValueKind.String || example.GetString() is not ("web" or "gateway" or "gatewayChain" or "failover" or "breaker" or "replicas" or "shards"))) ||
             !Object(model, "resources", out var resources) || !Resources(resources) ||
             !Object(model, "workload", out var workload) || !Number(workload, "users", 0, 10000000) ||
-            !Number(workload, "interactions", 0, 1000) || !Array(workload, "endpoints", 1, 100, out var endpoints) ||
-            !Array(model, "nodes", 1, 100, out var nodes) || !Array(model, "edges", 0, 300, out var edges) ||
+            !Number(workload, "interactions", 0, 1000) || !Array(workload, "endpoints", 0, 100, out var endpoints) ||
+            !Array(model, "nodes", 0, 100, out var nodes) || !Array(model, "edges", 0, 300, out var edges) ||
             (model.TryGetProperty("templates", out var templates) && (templates.ValueKind != JsonValueKind.Array || templates.GetArrayLength() > 20)) ||
             (model.TryGetProperty("costs", out var costs) && costs.ValueKind != JsonValueKind.Object)) return false;
         var endpointIds = new HashSet<string>(StringComparer.Ordinal);
@@ -160,7 +161,7 @@ internal static class WorkspaceDocument
             if (kind is not ("source" or "gateway" or "apiGateway" or "rateLimiter" or "api" or "cache" or "database" or "queue" or "worker" or "cdn" or "storage" or "circuitBreaker" or "replicaRouter" or "shardRouter" or "sink")) return false;
             if (kind == "source") sourceCount++;
         }
-        if (sourceCount != 1) return false;
+        if (sourceCount > 1) return false;
         var edgeIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var edge in edges.EnumerateArray())
             if (!Text(edge, "id", out var id) || !edgeIds.Add(id) || !Text(edge, "type", out var edgeType) || edgeType != "traffic" ||
@@ -187,8 +188,11 @@ internal static class WorkspaceDocument
     }
     public static bool IsValid(JsonElement root)
     {
-        if (!Version(root, 2) || !Text(root, "activeProjectId", out var projectId) ||
-            !Text(root, "activeScenarioId", out var scenarioId) || !Array(root, "projects", 1, 12, out var projects)) return false;
+        if (!Version(root, 2) || !Array(root, "projects", 0, 12, out var projects)) return false;
+        if (projects.GetArrayLength() == 0)
+            return root.TryGetProperty("activeProjectId", out var emptyProject) && emptyProject.ValueKind == JsonValueKind.String && emptyProject.GetString() == "" &&
+                root.TryGetProperty("activeScenarioId", out var emptyScenario) && emptyScenario.ValueKind == JsonValueKind.String && emptyScenario.GetString() == "";
+        if (!Text(root, "activeProjectId", out var projectId) || !Text(root, "activeScenarioId", out var scenarioId)) return false;
         var ids = new HashSet<string>(StringComparer.Ordinal);
         bool activeFound = false;
         foreach (var project in projects.EnumerateArray())

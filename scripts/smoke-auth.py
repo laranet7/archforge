@@ -51,6 +51,15 @@ def main():
     call(base,member,'/api/auth/login','POST',{'username':name,'password':pw})
     call(base,member,'/api/accounts',expected=403);call(base,member,'/api/legacy-workspace',expected=403);call(base,member,'/api/architecture',expected=403)
     call(base,member,'/api/workspace',expected=404)
+    # A brand-new workspace and a partially built draft are valid persistent designs.
+    empty={'version':2,'activeProjectId':'','activeScenarioId':'','projects':[]}
+    call(base,member,'/api/workspace','PUT',empty,expected=204)
+    assert call(base,member,'/api/workspace')==empty
+    call(base,member,'/api/workspace','PUT',{**empty,'activeProjectId':'missing'},expected=400)
+    draft=workspace('Blank draft');draft_model=draft['projects'][0]['scenarios'][0]['model']
+    draft_model['nodes']=[];draft_model['workload']['endpoints']=[]
+    call(base,member,'/api/workspace','PUT',draft,expected=204)
+    assert call(base,member,'/api/workspace')==draft
     left,right=workspace('Admin QA'),workspace('Member QA')
     call(base,admin,'/api/workspace','PUT',left,expected=204)
     call(base,member,'/api/workspace','PUT',right,csrf=False,expected=403)
@@ -74,6 +83,7 @@ def main():
     ):
         model['edges'].append({'id':source+'-'+target,'source':source,'target':target,'type':'traffic',
             'data':{'weight':1,'networkMs':1,**policy}})
+    model['exampleId']='breaker'
     model['faults']=[{'id':'db-outage','targetType':'node','targetId':'db','kind':'outage','startSec':4,'durationSec':9,'value':100}]
     call(base,member,'/api/workspace','PUT',resilient,expected=204)
     assert call(base,member,'/api/workspace')==resilient
@@ -88,5 +98,5 @@ def main():
     call(base,member,'/api/auth/login','POST',{'username':name,'password':pw},expected=401)
     call(base,admin,'/api/auth/logout','POST',expected=204)
     call(base,admin,'/api/workspace',expected=401)
-    print('PASS: anonymous, CSRF, role checks, per-owner storage, bad import, resilience round-trip and invalid schedule, revocation and logout')
+    print('PASS: anonymous, CSRF, role checks, per-owner storage, blank drafts, bad import, resilience round-trip and invalid schedule, revocation and logout')
 if __name__=='__main__':main()

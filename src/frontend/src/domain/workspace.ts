@@ -13,6 +13,7 @@ export function project(name:string,model:Model,scenarioName='Baseline'):Project
 export function workspace(model:Model=initial(),projectName=model.title,scenarioName='Baseline'):Workspace{
  const p=project(projectName,model,scenarioName);return {version:2,activeProjectId:p.id,activeScenarioId:p.scenarios[0]!.id,projects:[p]}
 }
+export const emptyWorkspace=():Workspace=>({version:2,activeProjectId:'',activeScenarioId:'',projects:[]})
 export function activeProject(w:Workspace):Project{return w.projects.find(p=>p.id===w.activeProjectId)!}
 export function activeScenario(w:Workspace):Scenario{return activeProject(w).scenarios.find(s=>s.id===w.activeScenarioId)!}
 export function select(w:Workspace,p:string,s:string):void{const target=w.projects.find(item=>item.id===p);if(!target?.scenarios.some(item=>item.id===s))fail();w.activeProjectId=p;w.activeScenarioId=s}
@@ -21,7 +22,9 @@ export function restoreVersion(s:Scenario,v:string):Model{const found=s.versions
 export function deserialize(raw:unknown):Workspace{
  if(raw&&typeof raw==='object'&&'version' in raw&&raw.version===1)return workspace(ingest(raw))
  const w=raw as Workspace
- if(!w||w.version!==2||!label(w.activeProjectId)||!label(w.activeScenarioId)||!Array.isArray(w.projects)||!w.projects.length||w.projects.length>MAX_PROJECTS)fail()
+ if(!w||w.version!==2||!Array.isArray(w.projects)||w.projects.length>MAX_PROJECTS)fail()
+ if(!w.projects.length){if(w.activeProjectId!==''||w.activeScenarioId!=='')fail();return emptyWorkspace()}
+ if(!label(w.activeProjectId)||!label(w.activeScenarioId))fail()
  const ids=new Set<string>()
  const checkId=(id:unknown)=>{if(!label(id)||ids.has(id))throw Error('invalidWorkspace');ids.add(id)}
  const projects=w.projects.map(p=>{
@@ -38,10 +41,10 @@ export function deserialize(raw:unknown):Workspace{
 }
 export function readWorkspace(storage:Pick<Storage,'getItem'>):{value:Workspace;recovery:boolean}{
  const current=storage.getItem('archforge.workspace.v2')
- if(current){try{return {value:deserialize(JSON.parse(current)),recovery:false}}catch{return {value:workspace(),recovery:true}}}
+ if(current){try{return {value:deserialize(JSON.parse(current)),recovery:false}}catch{return {value:emptyWorkspace(),recovery:true}}}
  const legacy=storage.getItem('archforge.flow.v1')
- if(legacy){try{return {value:workspace(ingest(JSON.parse(legacy))),recovery:false}}catch{return {value:workspace(),recovery:true}}}
- return {value:workspace(),recovery:false}
+ if(legacy){try{return {value:workspace(ingest(JSON.parse(legacy))),recovery:false}}catch{return {value:emptyWorkspace(),recovery:true}}}
+ return {value:emptyWorkspace(),recovery:false}
 }
 export interface Candidate {id:string;label:string;model:Model}
 export function candidates(w:Workspace):Candidate[]{

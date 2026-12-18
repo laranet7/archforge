@@ -16,9 +16,10 @@ const n=(v:number)=>Number.isFinite(v)?Math.round(v).toLocaleString():'∞'
       <div class="node-icon"><UIcon :name="cat.icon"/></div><div class="node-text"><strong>{{data.label}}</strong><small>{{data.technology}}</small></div>
       <span class="status-dot" :title="t(m?.health??'idle')"/>
     </div>
-    <div class="node-rate"><span>{{t('incoming')}}</span><strong>{{n(m?.incoming??0)}} <small>RPS</small></strong></div>
-    <div v-if="!['source','sink'].includes(data.kind)" class="node-usage"><div><span>CPU</span><span>{{n(m?.cpu??0)}}%</span></div><div class="meter"><i :style="{width:Math.min(100,m?.cpu??0)+'%'}"/></div></div>
-    <div v-else class="node-usage"><span>{{t('processed')}} · {{n(m?.processed??0)}} RPS</span></div>
+    <div v-if="m" class="node-rate"><span>{{t('incoming')}}</span><strong>{{n(m?.incoming??0)}} <small>RPS</small></strong></div>
+    <div v-if="m&&!['source','sink'].includes(data.kind)" class="node-usage"><div><span>CPU</span><span>{{n(m?.cpu??0)}}%</span></div><div class="meter"><i :style="{width:Math.min(100,m?.cpu??0)+'%'}"/></div></div>
+    <div v-else-if="m" class="node-usage"><span>{{t('processed')}} · {{n(m?.processed??0)}} RPS</span></div>
+    <div v-if="!m" class="node-usage"><span>{{t('draftStatus')}}</span></div>
     <div v-if="m?.faultIds.length" class="node-fault"><UIcon name="i-lucide-alert-triangle"/> {{t('faultActive')}}</div>
     <div v-if="m?.breakerPhase" class="node-breaker" :class="'breaker-'+m.breakerPhase">{{t('breakerState')}} · {{t(m.breakerPhase)}}</div>
     <div v-if="m&&m.replicationDemand>0" class="node-extra">{{t('replayApplied')}} · {{n(m.replicationApplied)}}</div>

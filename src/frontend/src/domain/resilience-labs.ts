@@ -7,7 +7,7 @@ const node=(kind:FlowNode['data']['kind'],id:string,label:string,x:number,y:numb
 const edge=(source:string,target:string,id=source+'-'+target)=>makeEdge(source,target,id)
 const fault=(id:string,targetId:string,startSec:number,durationSec:number,kind:FaultEvent['kind']='outage',value=100,targetType:FaultEvent['targetType']='node'):FaultEvent=>({id,targetType,targetId,startSec,durationSec,kind,value})
 export function labModel(id:LabId):Model{
- const m=initial();m.workload.users=180;m.workload.interactions=2
+ const m=initial();m.exampleId=id;m.workload.users=180;m.workload.interactions=2
  m.workload.endpoints=m.workload.endpoints.map(e=>({...e,weight:e.method==='GET'?75:25,complexity:1,durationFactor:1}))
  if(id==='failover'){
   m.title='Load balancer failover';m.nodes=[node('source','clients','Clients',0,140),node('gateway','lb','Load balancer',300,140),node('api','api-a','API A',600,0),node('api','api-b','API B',600,280),node('database','db','Database',900,140)]

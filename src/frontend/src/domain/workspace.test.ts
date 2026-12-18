@@ -7,3 +7,10 @@ test('workspace sanitizes imported fields and validates selection',()=>{const w=
 test('legacy migration preserves saved graph and new project independent',()=>{const legacy=initial();legacy.title='My old design';legacy.workload.users=100;const w=readWorkspace({getItem:k=>k==='archforge.flow.v1'?JSON.stringify(legacy):null}).value;assert.equal(activeScenario(w).model.workload.users,100);assert.equal(activeProject(w).name,'My old design');const p=project('Other',legacy);p.scenarios[0]!.model.workload.users=999;assert.equal(activeScenario(w).model.workload.users,100)})
 test('same-workload comparison is repeatable and isolated',()=>{const a=initial(),b=ingest(a);b.workload.users=1000;b.resources.cores=8;const c=compare(a,b,5,true);assert.equal(c.a.offered,c.b.offered);assert.ok(c.b.completed>=c.a.completed);assert.deepEqual(c,compare(a,b,5,true));assert.equal(b.workload.users,1000);assert.notEqual(compare(a,b,5,false).a.offered,compare(a,b,5,false).b.offered)})
 test('invalid current workspace is not silently treated as valid',()=>{const r=readWorkspace({getItem:k=>k==='archforge.workspace.v2'?'{}':null});assert.equal(r.recovery,true)})
+
+test('a new user has an empty workspace and never receives an example implicitly',()=>{
+ const w=readWorkspace({getItem:()=>null}).value
+ assert.deepEqual(w,{version:2,activeProjectId:'',activeScenarioId:'',projects:[]})
+ assert.deepEqual(deserialize(w),w)
+ assert.throws(()=>deserialize({...w,activeProjectId:'missing'}))
+})

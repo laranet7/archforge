@@ -1,0 +1,6 @@
+- [x] ARQ/SEC/UX: definir flujo de inicio, borrador, plantillas y restricciones.
+- [x] FE/BE: inicio, creación guiada, ayuda, revisión y persistencia compatible.
+- [x] LOC: paridad ES/EN.
+- [x] QA/CQ: pruebas unitarias, typecheck, build frontend y smoke Chromium escritorio/móvil.
+- [ ] QA: integración real .NET/Docker y PostgreSQL, prueba de guardado conectado.
+- [ ] PO: aceptación y PR/CI a main.

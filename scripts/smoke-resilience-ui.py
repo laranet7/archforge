@@ -12,7 +12,10 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={'width':1500,'height':900},accept_downloads=True)
     errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto('http://127.0.0.1:5173/')
-    nav=page.locator('nav.rail')
+    page.get_by_role('button',name='Crear ejemplo',exact=True).click(timeout=20000)
+    page.locator('dialog[open]').get_by_role('button',name='Crear y abrir').click()
+    nav=page.locator('nav.project-menu')
+    nav.get_by_text('Análisis y pruebas',exact=True).click()
     nav.get_by_role('button',name='Laboratorios',exact=True).click(timeout=20000)
     dialog=page.locator('dialog[open]')
     dialog.get_by_role('heading',name='Circuit breaker y recuperación').wait_for()
@@ -68,6 +71,8 @@ with sync_playwright() as p:
     current=[s for s in stored['projects'][0]['scenarios'] if s['id']==stored['activeScenarioId']][0]
     assert len(current['model']['faults'])==2
     page.reload()
+    page.locator('.project-card-main').first.click()
+    nav.get_by_text('Análisis y pruebas',exact=True).click()
     page.locator('.canvas-head h1').get_by_text('Circuit breaker recovery').wait_for()
     nav.get_by_role('button',name='Laboratorios',exact=True).click()
     dialog=page.locator('dialog[open]')
@@ -86,7 +91,11 @@ with sync_playwright() as p:
     mobile=browser.new_page(viewport={'width':390,'height':844},is_mobile=True,device_scale_factor=1)
     mobile.goto('http://127.0.0.1:5173/')
     mobile.get_by_role('button',name='Cambiar idioma').click(timeout=20000)
-    mobile.locator('nav.rail').get_by_role('button',name='Labs',exact=True).click()
+    mobile.get_by_role('button',name='Create example',exact=True).click()
+    mobile.locator('dialog[open]').get_by_role('button',name='Create and open').click()
+    mobile.get_by_role('button',name='Open project menu',exact=True).click()
+    mobile.locator('nav.project-menu').get_by_text('Analysis and testing',exact=True).click()
+    mobile.locator('nav.project-menu').get_by_role('button',name='Labs',exact=True).click()
     md=mobile.locator('dialog[open]');md.get_by_role('heading',name='Load balancing & failover').wait_for()
     bounds=md.bounding_box();assert bounds['x']>=0 and bounds['x']+bounds['width']<=391 and bounds['y']>=0 and bounds['y']+bounds['height']<=845,bounds
     mobile.screenshot(path=str(output/'archforge-mobile78.png'))
