@@ -1,0 +1,4 @@
+- [ ] [ARQ/SEC] Design seeded traffic model and safe simulated policies.
+- [ ] [FE/PERF] Implement endpoint routing, traffic classes and stateful LB strategies.
+- [ ] [FE/UX/LOC] Inspector, visual samples, timeline, statuses and comparison.
+- [ ] [QA/CQ/LT] Conservation, policy, algorithm and browser validation; approval pending.
