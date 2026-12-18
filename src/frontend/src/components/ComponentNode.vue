@@ -19,6 +19,8 @@ const n=(v:number)=>Number.isFinite(v)?Math.round(v).toLocaleString():'∞'
     <div class="node-rate"><span>{{t('incoming')}}</span><strong>{{n(m?.incoming??0)}} <small>RPS</small></strong></div>
     <div v-if="!['source','sink'].includes(data.kind)" class="node-usage"><div><span>CPU</span><span>{{n(m?.cpu??0)}}%</span></div><div class="meter"><i :style="{width:Math.min(100,m?.cpu??0)+'%'}"/></div></div>
     <div v-else class="node-usage"><span>{{t('processed')}} · {{n(m?.processed??0)}} RPS</span></div>
-    <Handle v-if="data.kind!=='sink'" type="source" :position="Position.Right"/>
+    <div v-if="m&&m.activeConnections>0" class="node-extra">{{t('activeConnections')}} · {{n(m.activeConnections)}}</div>
+    <div v-if="m&&m.dropped>0" class="node-codes"><span v-for="code in ([401,404,429,503] as const).filter(c=>m?.status[c])" :key="code" :class="'http-'+code">{{code}} {{n(m.status[code])}}</span></div>
+    <Handle v-if="data.kind!=='sink' " type="source" :position="Position.Right"/>
   </div>
 </template>

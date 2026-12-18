@@ -1,20 +1,24 @@
-export const kinds = ['source','gateway','api','cache','database','queue','worker','cdn','storage','sink'] as const
+export const kinds = ['source','gateway','apiGateway','rateLimiter','api','cache','database','queue','worker','cdn','storage','sink'] as const
 export type Kind = typeof kinds[number]
 export interface Resources { cores: number; memoryMb: number; os: string }
-export interface Endpoint { id: string; method: string; path: string; weight: number; calls: number; complexity: number }
+export interface Endpoint { id: string; method: string; path: string; weight: number; calls: number; complexity: number; client:string; credentialsPct:number; durationFactor:number }
 export interface Workload { users: number; interactions: number; endpoints: Endpoint[] }
+export type BalanceStrategy = 'roundRobin'|'weightedRoundRobin'|'leastConnections'
+export type RateScope = 'global'|'client'
 export interface Config {
   inherit: boolean; resources: Resources; cpuMs: number; serviceMs: number; baseMb: number;
-  requestMb: number; limitRps: number; hitRate: number; queueLimit: number; enabled: boolean;
+  requestMb: number; limitRps: number; hitRate: number; queueLimit: number; enabled: boolean; healthy:boolean; healthCheck:boolean; strategy:BalanceStrategy; authRequired:boolean; policyRps:number; rateScope:RateScope;
 }
 export interface FlowNode { id: string; type: 'component'; position: { x: number; y: number }; data: { kind: Kind; label: string; technology: string; config: Config } }
 export type Route = 'all'|'hit'|'miss'
-export interface FlowEdge { id: string; type: 'traffic'; source: string; target: string; data: { weight: number; route: Route; networkMs: number } }
+export interface FlowEdge { id: string; type: 'traffic'; source: string; target: string; data: { weight: number; route: Route; networkMs: number; method:string; path:string; fallback:boolean } }
 export interface Model { version: 1; title: string; resources: Resources; workload: Workload; nodes: FlowNode[]; edges: FlowEdge[] }
 export interface Entry { kind: Kind; label: string; technology: string; icon: string; color: string; cpu: number; service: number; base: number; limit: number }
 export const catalog: Entry[] = [
  {kind:'source',label:'Traffic',technology:'HTTP clients',icon:'i-lucide-users',color:'#8b8dfa',cpu:0,service:0,base:0,limit:0},
  {kind:'gateway',label:'Load balancer',technology:'Nginx',icon:'i-lucide-network',color:'#a78bfa',cpu:.15,service:1,base:64,limit:0},
+ {kind:'apiGateway',label:'API Gateway',technology:'Kong / API Gateway',icon:'i-lucide-shield',color:'#8b5cf6',cpu:.4,service:2,base:128,limit:0},
+ {kind:'rateLimiter',label:'Rate limiter',technology:'Rate limiting',icon:'i-lucide-gauge',color:'#f97316',cpu:.1,service:1,base:32,limit:0},
  {kind:'api',label:'Backend API',technology:'.NET / ASP.NET Core',icon:'i-lucide-server',color:'#60a5fa',cpu:4,service:20,base:256,limit:0},
  {kind:'cache',label:'Cache',technology:'Redis',icon:'i-lucide-zap',color:'#fb923c',cpu:.25,service:1,base:128,limit:0},
  {kind:'database',label:'Database',technology:'PostgreSQL',icon:'i-lucide-database',color:'#34d399',cpu:7,service:15,base:512,limit:0},
@@ -26,16 +30,17 @@ export const catalog: Entry[] = [
 ]
 export const uid = ():string => globalThis.crypto.randomUUID()
 export const entry = (kind:Kind) => catalog.find(e => e.kind === kind)!
-export const defaults = (kind:Kind):Config => { const e=entry(kind); return {inherit:true,resources:{cores:4,memoryMb:8192,os:'Linux'},cpuMs:e.cpu,serviceMs:e.service,baseMb:e.base,requestMb:.5,limitRps:e.limit,hitRate:80,queueLimit:10000,enabled:true} }
+export const defaults = (kind:Kind):Config => { const e=entry(kind); return {inherit:true,resources:{cores:4,memoryMb:8192,os:'Linux'},cpuMs:e.cpu,serviceMs:e.service,baseMb:e.base,requestMb:.5,limitRps:e.limit,hitRate:80,queueLimit:10000,enabled:true,healthy:true,healthCheck:true,strategy:'weightedRoundRobin',authRequired:false,policyRps:0,rateScope:'global'} }
 export const makeNode = (kind:Kind,x:number,y:number,id:string=uid()):FlowNode => {const e=entry(kind);return {id,type:'component',position:{x,y},data:{kind,label:e.label,technology:e.technology,config:defaults(kind)}}}
-export const makeEdge = (source:string,target:string,id:string=uid()):FlowEdge => ({id,type:'traffic',source,target,data:{weight:1,route:'all',networkMs:1}})
+export const makeEdge = (source:string,target:string,id:string=uid()):FlowEdge => ({id,type:'traffic',source,target,data:{weight:1,route:'all',networkMs:1,method:'*',path:'*',fallback:false}})
 export const initial = ():Model => ({
- version:1,title:'Web application',resources:{cores:4,memoryMb:8192,os:'Linux'},workload:{users:300,interactions:2,endpoints:[{id:'ep1',method:'GET',path:'/api/products',weight:80,calls:1,complexity:1},{id:'ep2',method:'POST',path:'/api/orders',weight:20,calls:1,complexity:2}]},
+ version:1,title:'Web application',resources:{cores:4,memoryMb:8192,os:'Linux'},workload:{users:300,interactions:2,endpoints:[{id:'ep1',method:'GET',path:'/api/products',weight:80,calls:1,complexity:1,client:'Web',credentialsPct:100,durationFactor:1},{id:'ep2',method:'POST',path:'/api/orders',weight:20,calls:1,complexity:2,client:'Web',credentialsPct:100,durationFactor:3}]},
  nodes:[makeNode('source',0,140,'traffic'),makeNode('gateway',245,140,'lb'),makeNode('api',490,0,'api1'),makeNode('api',490,280,'api2'),makeNode('database',735,140,'db')],
  edges:[makeEdge('traffic','lb','e1'),makeEdge('lb','api1','e2'),makeEdge('lb','api2','e3'),makeEdge('api1','db','e4'),makeEdge('api2','db','e5')]
 })
 const number = (v:unknown,min:number,max:number) => typeof v==='number' && Number.isFinite(v) && v>=min && v<=max
 const str = (v:unknown,max=120) => typeof v==='string' && v.length>0 && v.length<=max
+const safeId=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(v)&&!(v in Object.prototype)
 const resources = (r:any) => !!r && number(r.cores,1,256) && number(r.memoryMb,128,1048576) && str(r.os,50)
 export function validate(m:unknown): string[] {
  const x=m as Model
@@ -44,21 +49,25 @@ export function validate(m:unknown): string[] {
  if(!number(x.workload.users,0,10000000)||!number(x.workload.interactions,0,1000)||!x.workload.endpoints.length) return ['invalidWorkload']
  const endpoints=new Set<string>()
  for(const e of x.workload.endpoints) {
-  if(!e||!str(e.id)||endpoints.has(e.id)||!str(e.method,10)||!str(e.path,200)||!number(e.weight,0,10000)||!number(e.calls,1,1000)||!number(e.complexity,.01,1000)) return ['invalidEndpoint']
+  if(!e||!safeId(e.id)||endpoints.has(e.id)||!str(e.method,10)||!str(e.path,200)||!number(e.weight,0,10000)||!number(e.calls,1,1000)||!number(e.complexity,.01,1000)) return ['invalidEndpoint']
+  if((e.client!==undefined&&!str(e.client,80))||(e.credentialsPct!==undefined&&!number(e.credentialsPct,0,100))||(e.durationFactor!==undefined&&!number(e.durationFactor,.01,1000)))return ['invalidEndpoint']
   endpoints.add(e.id)
  }
  if(!x.workload.endpoints.some(e=>e.weight>0)) return ['invalidEndpoint']
  const ids=new Set<string>()
  for(const n of x.nodes){
-  if(!n||!str(n.id)||ids.has(n.id)||n.type!=='component'||!n.data||!kinds.includes(n.data.kind)||!str(n.data.label)||!str(n.data.technology)||!n.position||!number(n.position.x,-100000,100000)||!number(n.position.y,-100000,100000)) return ['invalidNode']
+  if(!n||!safeId(n.id)||ids.has(n.id)||n.type!=='component'||!n.data||!kinds.includes(n.data.kind)||!str(n.data.label)||!str(n.data.technology)||!n.position||!number(n.position.x,-100000,100000)||!number(n.position.y,-100000,100000)) return ['invalidNode']
   const c=n.data.config
   if(!c||typeof c.inherit!=='boolean'||typeof c.enabled!=='boolean'||!resources(c.resources)||!number(c.cpuMs,0,60000)||!number(c.serviceMs,0,600000)||!number(c.baseMb,0,1048576)||!number(c.requestMb,0,1048576)||!number(c.limitRps,0,1000000000)||!number(c.hitRate,0,100)||!number(c.queueLimit,0,1000000000)) return ['invalidConfig']
+  if((c.healthy!==undefined&&typeof c.healthy!=='boolean')||(c.healthCheck!==undefined&&typeof c.healthCheck!=='boolean')||(c.strategy!==undefined&&!['roundRobin','weightedRoundRobin','leastConnections'].includes(c.strategy))||(c.authRequired!==undefined&&typeof c.authRequired!=='boolean')||(c.policyRps!==undefined&&!number(c.policyRps,0,1000000000))||(c.rateScope!==undefined&&!['global','client'].includes(c.rateScope)))return ['invalidConfig']
   ids.add(n.id)
  }
  const links=new Set<string>(),pairs=new Set<string>(), byId=new Map(x.nodes.map(n=>[n.id,n]))
  for(const e of x.edges){
-  if(!e||!str(e.id)||links.has(e.id)||e.type!=='traffic'||!ids.has(e.source)||!ids.has(e.target)||e.source===e.target||!e.data||!number(e.data.weight,.01,10000)||!number(e.data.networkMs,0,600000)||!['all','hit','miss'].includes(e.data.route))return ['invalidEdge']
-  const pair=e.source+'\0'+e.target+'\0'+e.data.route
+  if(!e||!safeId(e.id)||links.has(e.id)||e.type!=='traffic'||!ids.has(e.source)||!ids.has(e.target)||e.source===e.target||!e.data||!number(e.data.weight,.01,10000)||!number(e.data.networkMs,0,600000)||!['all','hit','miss'].includes(e.data.route))return ['invalidEdge']
+  if((e.data.method!==undefined&&!['*','GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].includes(e.data.method))||(e.data.path!==undefined&&(!str(e.data.path,200)||!(e.data.path==='*'||e.data.path.startsWith('/'))))||(e.data.fallback!==undefined&&typeof e.data.fallback!=='boolean'))return ['invalidEdge']
+  const isGateway=byId.get(e.source)?.data.kind==='apiGateway'
+  const pair=e.source+'\0'+e.target+'\0'+e.data.route+(isGateway?'\0'+(e.data.method??'*')+'\0'+(e.data.path??'*')+'\0'+String(e.data.fallback??false):'')
   if(pairs.has(pair)||byId.get(e.target)?.data.kind==='source'||byId.get(e.source)?.data.kind==='sink')return ['invalidEdge']
   if(e.data.route!=='all'&&!['cache','cdn'].includes(byId.get(e.source)!.data.kind))return ['invalidEdge']
   links.add(e.id);pairs.add(pair)
@@ -78,5 +87,23 @@ export function ingest(raw: unknown):Model {
  const issues=validate(raw); if(issues.length)throw new Error(issues[0])
  const x=raw as Model
  // Pick known fields rather than keeping untrusted VueFlow options (e.g. CSS, HTML, handlers).
- return {version:1,title:x.title,resources:{cores:x.resources.cores,memoryMb:x.resources.memoryMb,os:x.resources.os},workload:{users:x.workload.users,interactions:x.workload.interactions,endpoints:x.workload.endpoints.map(e=>({id:e.id,method:e.method,path:e.path,weight:e.weight,calls:e.calls,complexity:e.complexity}))},nodes:x.nodes.map(n=>({id:n.id,type:'component',position:{x:n.position.x,y:n.position.y},data:{kind:n.data.kind,label:n.data.label,technology:n.data.technology,config:{inherit:n.data.config.inherit,enabled:n.data.config.enabled,resources:{cores:n.data.config.resources.cores,memoryMb:n.data.config.resources.memoryMb,os:n.data.config.resources.os},cpuMs:n.data.config.cpuMs,serviceMs:n.data.config.serviceMs,baseMb:n.data.config.baseMb,requestMb:n.data.config.requestMb,limitRps:n.data.config.limitRps,hitRate:n.data.config.hitRate,queueLimit:n.data.config.queueLimit}}})),edges:x.edges.map(e=>({id:e.id,type:'traffic',source:e.source,target:e.target,data:{weight:e.data.weight,route:e.data.route,networkMs:e.data.networkMs}}))}
+ return {version:1,title:x.title,resources:{cores:x.resources.cores,memoryMb:x.resources.memoryMb,os:x.resources.os},workload:{users:x.workload.users,interactions:x.workload.interactions,endpoints:x.workload.endpoints.map(e=>({id:e.id,method:e.method,path:e.path,weight:e.weight,calls:e.calls,complexity:e.complexity,client:e.client??'Web',credentialsPct:e.credentialsPct??100,durationFactor:e.durationFactor??1}))},nodes:x.nodes.map(n=>({id:n.id,type:'component',position:{x:n.position.x,y:n.position.y},data:{kind:n.data.kind,label:n.data.label,technology:n.data.technology,config:{inherit:n.data.config.inherit,enabled:n.data.config.enabled,resources:{cores:n.data.config.resources.cores,memoryMb:n.data.config.resources.memoryMb,os:n.data.config.resources.os},cpuMs:n.data.config.cpuMs,serviceMs:n.data.config.serviceMs,baseMb:n.data.config.baseMb,requestMb:n.data.config.requestMb,limitRps:n.data.config.limitRps,hitRate:n.data.config.hitRate,queueLimit:n.data.config.queueLimit,healthy:n.data.config.healthy??true,healthCheck:n.data.config.healthCheck??true,strategy:n.data.config.strategy??'weightedRoundRobin',authRequired:n.data.config.authRequired??false,policyRps:n.data.config.policyRps??0,rateScope:n.data.config.rateScope??'global'}}})),edges:x.edges.map(e=>({id:e.id,type:'traffic',source:e.source,target:e.target,data:{weight:e.data.weight,route:e.data.route,networkMs:e.data.networkMs,method:e.data.method??'*',path:e.data.path??'*',fallback:e.data.fallback??false}}))}
+}
+// Reproducible example: two routes, independent API groups, synthetic invalid credentials.
+export function gatewayExample():Model{
+ const m=initial();m.title='API Gateway demo';m.workload.users=400;m.workload.interactions=2
+ m.workload.endpoints[0]!.client='Web';m.workload.endpoints[0]!.credentialsPct=95
+ m.workload.endpoints[1]!.client='Mobile';m.workload.endpoints[1]!.credentialsPct=80
+ const gateway=makeNode('apiGateway',230,130,'api-gateway');gateway.data.config.authRequired=true;gateway.data.config.policyRps=700
+ const products=makeNode('gateway',475,0,'products-lb');products.data.label='Products LB'
+ const orders=makeNode('api',475,320,'orders');orders.data.label='Orders API'
+ const api1=makeNode('api',720,0,'prod-1');api1.data.label='Products API 1'
+ const api2=makeNode('api',720,160,'prod-2');api2.data.label='Products API 2'
+ api2.data.config.serviceMs=160
+ const db=makeNode('database',965,155,'database')
+ m.nodes=[makeNode('source',0,130,'clients'),gateway,products,orders,api1,api2,db]
+ const productRoute=makeEdge(gateway.id,products.id,'route-products'),orderRoute=makeEdge(gateway.id,orders.id,'route-orders')
+ productRoute.data.method='GET';productRoute.data.path='/api/products';orderRoute.data.method='POST';orderRoute.data.path='/api/orders'
+ m.edges=[makeEdge('clients',gateway.id,'in'),productRoute,orderRoute,makeEdge(products.id,api1.id,'lb1'),makeEdge(products.id,api2.id,'lb2'),makeEdge(api1.id,db.id,'db1'),makeEdge(api2.id,db.id,'db2'),makeEdge(orders.id,db.id,'db3')]
+ return m
 }

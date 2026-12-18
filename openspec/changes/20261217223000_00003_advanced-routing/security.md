@@ -1,0 +1,2 @@
+# SEC — routing sintético
+Método y ruta son datos de texto, nunca URLs solicitadas por el simulador. Credenciales válidas son porcentaje sintético; no tokens, JWT, secretos ni interceptación real. Políticas y códigos simulados no se confunden con pruebas reales de seguridad. Sin scripts, expresiones ni ejecución de configuración. Límites de grafo y clases, scheduler acotado y comparación en Web Worker. Verificar conservación de solicitudes, casos de auth, ruta no encontrada, tasa y servicio inactivo.
