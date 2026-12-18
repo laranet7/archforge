@@ -1,0 +1,5 @@
+- [x] FE/UX: selector fijo, zoom uniforme y confirmaciones.
+- [x] ARQ/FE/BE/LOC: catálogo categorizado, ejemplos, documentación conceptual, allowlist y paridad.
+- [x] SEC/CQ/QA/LT: pruebas de grafo, UI, compilación y documentación.
+- [ ] QA: integración real API/Docker.
+- [ ] PO: aceptación y PR a main.

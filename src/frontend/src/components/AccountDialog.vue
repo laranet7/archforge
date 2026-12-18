@@ -2,6 +2,8 @@
 import {inject,onMounted,ref} from 'vue'
 import {request,type Account} from '../domain/auth'
 import {translationKey} from './context'
+import {confirmationKey} from './confirmation'
+const ask=inject(confirmationKey)!
 const props=defineProps<{account:Account}>()
 const emit=defineEmits<{close:[];logout:[]}>()
 const t=inject(translationKey)!,dialog=ref<HTMLDialogElement|null>(null),users=ref<Account[]>([]),username=ref(''),password=ref(''),oldPassword=ref(''),newPassword=ref(''),error=ref(''),notice=ref(''),busy=ref(false)
@@ -12,7 +14,7 @@ async function create(){
  try{const res=await request('/api/accounts','POST',{username:username.value,password:password.value});if(!res.ok)throw Error();username.value='';notice.value=t('accountCreated');await list()}catch{error.value=t('accountError')}finally{password.value='';busy.value=false}
 }
 async function toggle(user:Account){
- if(!window.confirm(t(user.enabled?'disableAccount':'enableAccount')+' · '+user.username+'?'))return
+ if(!await ask({title:t('confirmTitle'),message:t(user.enabled?'disableAccount':'enableAccount')+' · '+user.username+'?',accept:t(user.enabled?'disableAccount':'enableAccount'),cancel:t('cancelAction'),danger:user.enabled}))return
  busy.value=true;error.value='';notice.value=''
  try{const res=await request('/api/accounts/'+encodeURIComponent(user.id)+'/enabled','PUT',{enabled:!user.enabled});if(!res.ok)throw Error();await list()}catch{error.value=t('accountError')}finally{busy.value=false}
 }

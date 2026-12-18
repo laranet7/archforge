@@ -15,6 +15,8 @@ declare module 'vue' {
     ArchitectureReview: typeof import('./src/components/ArchitectureReview.vue')['default']
     AuthShell: typeof import('./src/components/AuthShell.vue')['default']
     ComponentNode: typeof import('./src/components/ComponentNode.vue')['default']
+    ConceptPreview: typeof import('./src/components/ConceptPreview.vue')['default']
+    ConfirmDialog: typeof import('./src/components/ConfirmDialog.vue')['default']
     ExampleDialog: typeof import('./src/components/ExampleDialog.vue')['default']
     NumberField: typeof import('./src/components/NumberField.vue')['default']
     PlanningLab: typeof import('./src/components/PlanningLab.vue')['default']

@@ -9,6 +9,8 @@ import {simulate} from '../domain/simulation'
 import type {Analysis,Action} from '../domain/recommendations'
 import type {Key} from '../locales/dict'
 import {translationKey} from './context'
+import {confirmationKey} from './confirmation'
+const ask=inject(confirmationKey)!
 type Tab='advice'|'benchmarks'|'costs'|'templates'
 const props=defineProps<{model:Model;initialTab:Tab;selectedNodeId?:string}>()
 const emit=defineEmits<{close:[];update:[Model];alternative:[Model,string]}>()
@@ -49,7 +51,7 @@ async function importFile(event:Event,mode:'measurements'|'report'){
  catch{error.value=t(mode==='measurements'?'invalidMeasurement':'invalidReport')}finally{input.value=''}
 }
 const candidateCalibration=computed(()=>{try{return targetId.value&&selectedSample.value?calibrate(draft.value,targetId.value,selectedSample.value).nodes.find(n=>n.id===targetId.value)?.data.config:undefined}catch{return undefined}})
-function applyCalibration(){if(!selectedSample.value||!targetId.value||!candidateCalibration.value)return;if(!window.confirm(t('confirmCalibration')))return;try{update(calibrate(draft.value,targetId.value,selectedSample.value),t('calibrated'))}catch{error.value=t('invalidMeasurement')}}
+async function applyCalibration(){if(!selectedSample.value||!targetId.value||!candidateCalibration.value)return;if(!await ask({title:t('confirmTitle'),message:t('confirmCalibration'),accept:t('confirmAction'),cancel:t('cancelAction'),danger:true}))return;try{update(calibrate(draft.value,targetId.value,selectedSample.value),t('calibrated'))}catch{error.value=t('invalidMeasurement')}}
 function saveCosts(){try{update(costModel.value,t('appliedLab'))}catch{error.value=t('invalidCosts')}}
 function saveTemplate(){
  try{

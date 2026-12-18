@@ -1,0 +1,3 @@
+# 00010 — Biblioteca de arquitectura y pulido del editor
+
+Ampliar el catálogo educativo por categorías, búsqueda, diagramas, propósito, recomendaciones de experimentos y límites de simulación. Mantener la importación segura y el origen de cada ejemplo en workspace. Diferenciar patrones internos de un proceso (hexagonal, capas, clean y monolito modular) de topologías de despliegue; no inventar servidores para capas de código. Incluir patrones base, distribuidos, asincronía, datos y entrega. Homologar los controles del canvas y acercar selector fijo de proyecto al extremo derecho del header; sustituir confirmaciones de navegador de acciones internas por diálogos accesibles de ArchForge.

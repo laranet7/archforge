@@ -112,3 +112,21 @@ El menú lateral global lleva a Mis proyectos o al estudio. El submenú del proy
 - **Flecha**: selecciona nodos o conexiones y consulta sus propiedades; arrastra nodos para recolocarlos. Arrastra desde una zona vacía para seleccionar en rectángulo los componentes contenidos; Ctrl/⌘ + clic permite selección múltiple.
 - **Mano**: arrastra el canvas incluso sobre componentes sin moverlos ni editar conexiones. En modo flecha también se puede desplazar con el botón derecho o central sobre el fondo. La rueda y controles de zoom se mantienen.
 - **Seleccionar todo** (Ctrl/⌘ + A con foco en el canvas) y **Suprimir** para eliminar la selección. Esc deselecciona. El borrado múltiple pide confirmación; elimina conexiones incidentes y fallos programados afectados, conservando carga, recursos, versiones y otros escenarios. No se intercepta el teclado al editar inputs o fuera del canvas.
+
+## 00010 — Biblioteca de arquitectura y pulido del editor
+
+La biblioteca del menú **Plantillas de arquitectura** incluye 18 ejemplos educativos con búsqueda global (sin distinguir acentos ni mayúsculas), categorías y conteo. Cada ejemplo ofrece topología de ejecución, cuándo usar el patrón, explicación del flujo, experimento, resultados que observar y límites del modelo. Los patrones internos tienen una vista conceptual diferenciada de la topología de despliegue.
+| Categoría | Ejemplos |
+|---|---|
+| Fundamentos | Monolito, capas, hexagonal, Clean Architecture y monolito modular |
+| Sistemas distribuidos | Web balanceada, microservicios, API Gateway y cadena balanceador/gateway |
+| Mensajería y procesos | Orientada a eventos con cola y worker |
+| Datos y rendimiento | CQRS básico, caché de lectura, réplicas y sharding |
+| Entrega y protección | CDN + objetos, rate limiting |
+| Resiliencia | Failover y circuit breaker |
+
+Los patrones lógicos internos comparten un nodo de aplicación: no se asignan recursos independientes a puertos, capas, casos de uso o módulos. CQRS muestra rutas separadas con almacén compartido; no implementa Event Sourcing. El cache-aside y CDN son aproximaciones para lecturas; la cola representa trabajo modelado, no garantías del protocolo. El modelo no prueba mantenibilidad o arquitectura del código ni certifica desempeño real.
+
+El selector de proyectos se alinea a la derecha con ancho de 250 px en escritorio amplio y se adapta en pantallas pequeñas. Zoom en la esquina superior derecha con porcentaje, acercar/alejar y ajuste de vista, homologado a los controles de selección. Las confirmaciones internas se muestran con un mini modal propio y Cancelar en foco; Esc cancela. El aviso al cerrar/recargar sigue bajo control del navegador. Los 18 IDs de origen se aceptan en frontend y backend, sin cambio de esquema. Los proyectos existentes conservan IDs y escenarios.
+
+Evidencia: [QA 00010](docs/qa-00010.md).

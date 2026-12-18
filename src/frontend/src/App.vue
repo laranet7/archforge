@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import {computed,ref,watch,provide,onMounted,onBeforeUnmount,nextTick,markRaw,defineAsyncComponent} from 'vue'
+import {computed,ref,watch,provide,inject,onMounted,onBeforeUnmount,nextTick,markRaw,defineAsyncComponent} from 'vue'
 import {VueFlow,useVueFlow,type Connection,SelectionMode,type NodeMouseEvent,type EdgeMouseEvent} from '@vue-flow/core'
 import {Background} from '@vue-flow/background'
-import {Controls} from '@vue-flow/controls'
 import ComponentNode from './components/ComponentNode.vue'
 import TrafficEdge from './components/TrafficEdge.vue'
 import NumberField from './components/NumberField.vue'
@@ -18,10 +17,12 @@ import {impact,technicalConfiguration} from './domain/resilience-labs'
 import TraceInspector from './components/TraceInspector.vue'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
-import '@vue-flow/controls/dist/style.css'
 import {request,type Account} from './domain/auth'
+import {confirmationKey} from './components/confirmation'
 const props=defineProps<{account?:Account;initialWorkspace?:Workspace}>()
 const emit=defineEmits<{logout:[]}>()
+const ask=inject(confirmationKey)!
+function confirmAction(message:Key,accept:Key='confirmAction',danger=false){return ask({title:t(danger?'confirmDanger':'confirmTitle'),message:t(message),accept:t(accept),cancel:t('cancelAction'),danger})}
 const ExampleDialog=defineAsyncComponent(()=>import('./components/ExampleDialog.vue')),ArchitectureReview=defineAsyncComponent(()=>import('./components/ArchitectureReview.vue'))
 const templateDialog=ref<{selected?:ExampleId;informationOnly?:boolean}|null>(null),reviewOpen=ref(false)
 const ResilienceLab=defineAsyncComponent(()=>import('./components/ResilienceLab.vue'))
@@ -65,7 +66,7 @@ const metrics=computed(()=>node.value?live.value.node[node.value.id]:undefined)
 const selectedCatalog=computed(()=>node.value?entry(node.value.data.kind):undefined)
 const filteredTemplates=computed(()=>(model.value.templates??[]).filter(c=>[c.name,c.technology].join(' ').toLowerCase().includes(query.value.toLowerCase())))
 const filtered=computed(()=>catalog.filter(c=>[t(c.kind),c.technology].join(' ').toLowerCase().includes(query.value.toLowerCase())))
-const {screenToFlowCoordinate,fitView,getNodes,getEdges,getSelectedNodes,getSelectedEdges,addSelectedElements,removeSelectedElements}=useVueFlow({id:'studio'})
+const {screenToFlowCoordinate,fitView,getNodes,getEdges,getSelectedNodes,getSelectedEdges,addSelectedElements,removeSelectedElements,zoomIn,zoomOut,viewport}=useVueFlow({id:'studio'})
 const canvasRef=ref<HTMLElement|null>(null),canvasTool=ref<'select'|'pan'>('select')
 const graphSelection=computed(()=>({nodes:getSelectedNodes.value.map(n=>n.id),edges:getSelectedEdges.value.map(e=>e.id)}))
 const selectionCount=computed(()=>graphSelection.value.nodes.length+graphSelection.value.edges.length)
@@ -139,10 +140,10 @@ function openResilience(tab:'library'|'faults'){try{ingest(model.value);stop();r
 function syncWorkspace():Workspace{
  const next=deserialize(workspaceState.value);if(next.projects.length)activeScenario(next).model=ingest(model.value);return deserialize(next)
 }
-function saveLocal(show=false){
+async function saveLocal(show=false){
  if(props.account){if(show)void server('PUT');return}
  try{
-  if(recovery.value){if(!show)return;if(!window.confirm(t('confirmRecovery')))return}
+  if(recovery.value){if(!show)return;if(!await confirmAction('confirmRecovery','save',true))return}
   const next=syncWorkspace();localStorage.setItem(key,JSON.stringify(next));workspaceState.value=next;recovery.value=false;if(show)toast(t('saved'))
  }catch(error){if(show)toast(t((error instanceof Error&&error.message in es?error.message:'error') as Key))}
 }
@@ -172,8 +173,8 @@ function openProject(projectId:string,scenarioId?:string){
 function switchScenario(event:Event){const input=event.target as HTMLSelectElement;if(!openProject(workspaceState.value.activeProjectId,input.value))input.value=workspaceState.value.activeScenarioId}
 
 function createProject(name:string,resources:Resources,example:boolean){try{const next=syncWorkspace();if(next.projects.length>=MAX_PROJECTS)throw Error('workspaceLimit');const m=example?initial():blankModel(name);m.title=name;m.resources=resources;const p=project(name,m,t('baseline'));next.projects.push(p);select(next,p.id,p.scenarios[0]!.id);view.value='studio';sidebarMode.value='project';drawer.value='none';applyWorkspace(next,true);showGuide.value=true}catch(e){toast(t((e instanceof Error&&e.message in es?e.message:'error') as Key))}}
-function removeProject(id:string){if(!window.confirm(t('confirmProjectDelete')))return;try{const next=syncWorkspace();next.projects=next.projects.filter(p=>p.id!==id);if(!next.projects.length){applyWorkspace(emptyWorkspace(),true);return}if(next.activeProjectId===id){const p=next.projects[0]!;select(next,p.id,p.scenarios[0]!.id)}applyWorkspace(next,true)}catch{toast(t('invalidWorkspace'))}}
-async function importHome(file:File){try{if(file.size>MAX_BYTES*2)throw Error('workspaceLimit');const raw=JSON.parse(await file.text());if(raw?.version===1){const next=syncWorkspace();if(next.projects.length>=MAX_PROJECTS)throw Error('workspaceLimit');const m=ingest(raw),p=project(m.title,m,t('baseline'));next.projects.push(p);select(next,p.id,p.scenarios[0]!.id);applyWorkspace(next,true)}else{const imported=deserialize(raw);if(!window.confirm(t('confirmWorkspaceImport')))return;applyWorkspace(imported,true)}toast(t('loaded'))}catch{toast(t('invalidWorkspace'))}}
+async function removeProject(id:string){if(!await confirmAction('confirmProjectDelete','remove',true))return;try{const next=syncWorkspace();next.projects=next.projects.filter(p=>p.id!==id);if(!next.projects.length){applyWorkspace(emptyWorkspace(),true);return}if(next.activeProjectId===id){const p=next.projects[0]!;select(next,p.id,p.scenarios[0]!.id)}applyWorkspace(next,true)}catch{toast(t('invalidWorkspace'))}}
+async function importHome(file:File){try{if(file.size>MAX_BYTES*2)throw Error('workspaceLimit');const raw=JSON.parse(await file.text());if(raw?.version===1){const next=syncWorkspace();if(next.projects.length>=MAX_PROJECTS)throw Error('workspaceLimit');const m=ingest(raw),p=project(m.title,m,t('baseline'));next.projects.push(p);select(next,p.id,p.scenarios[0]!.id);applyWorkspace(next,true)}else{const imported=deserialize(raw);if(!await confirmAction('confirmWorkspaceImport','import',true))return;applyWorkspace(imported,true)}toast(t('loaded'))}catch{toast(t('invalidWorkspace'))}}
 const simulationSignature=()=>JSON.stringify({resources:model.value.resources,workload:model.value.workload,nodes:model.value.nodes.map(n=>({id:n.id,kind:n.data.kind,config:n.data.config})),edges:model.value.edges.map(e=>({id:e.id,source:e.source,target:e.target,data:e.data})),faults:model.value.faults})
 let signature=simulationSignature()
 watch(model,()=>{const next=simulationSignature();if(signature!==next){signature=next;if(!canSimulate.value){stop();hasRun.value=false}simState.value=freshState();lastTickStart=freshState();if(traceId.value&&!model.value.workload.endpoints.some(ep=>ep.id===traceId.value))traceId.value='';const [kind,id]=impactTarget.value.split(':');if(id&&!(kind==='edge'?model.value.edges:model.value.nodes).some(item=>item.id===id))impactTarget.value='';history.value=[];failedHistory.value=[];activeHistory.value=[];refresh(playing.value)}
@@ -205,11 +206,11 @@ function connect(c:Connection){
  const candidate={...model.value,edges:[...model.value.edges,e]},errors=validate(candidate,true)
  if(errors.length){toast(t(errors[0] as Key));return}model.value.edges.push(e);removeSelectedElements();selected.value={type:'edge',id:e.id}
 }
-function remove(useGraphSelection=false){
+async function remove(useGraphSelection=false){
  const nodes=useGraphSelection&&selectionCount.value?graphSelection.value.nodes:node.value?[node.value.id]:[]
  const edges=useGraphSelection&&selectionCount.value?graphSelection.value.edges:edge.value?[edge.value.id]:[]
  if(!nodes.length&&!edges.length)return
- if(nodes.length+edges.length>1&&!window.confirm(t('confirmDeleteSelection'))){focusCanvas();return}
+ if(nodes.length+edges.length>1&&!await confirmAction('confirmDeleteSelection','deleteSelection',true)){focusCanvas();return}
  if(!useGraphSelection&&multipleSelection.value)clearSelection()
  stop();model.value=removeGraphElements(model.value,nodes,edges);clearSelection();focusCanvas()
 }
@@ -232,7 +233,7 @@ async function server(method:'GET'|'PUT'){
   }
   if(res.status===401){toast(t('sessionExpired'));return}
   if(!res.ok)throw Error()
-  if(method==='GET'){const next=deserialize(await res.json());if(!window.confirm(t('confirmWorkspaceImport')))return;applyWorkspace(next,true);if(!legacy)savedSignature.value=workspaceContentSignature(next);toast(legacy?t('unsavedSwitchHint'):t('loaded'))}
+  if(method==='GET'){const next=deserialize(await res.json());if(!await confirmAction('confirmWorkspaceImport','import',true))return;applyWorkspace(next,true);if(!legacy)savedSignature.value=workspaceContentSignature(next);toast(legacy?t('unsavedSwitchHint'):t('loaded'))}
   else {savedSignature.value=sentSignature!;toast(dirty.value?t('savedSnapshotPending'):t('serverSaved'))}
  }catch{toast(t('noServer'))}finally{serverBusy.value=false}
 }
@@ -337,7 +338,6 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
    <div ref="canvasRef" class="canvas" :class="['tool-'+canvasTool]" tabindex="0" :aria-label="t('flow')" @pointerdown.capture="canvasPointer" @keydown="canvasKeyboard" @contextmenu.prevent @dragover.prevent @drop.prevent="drop">
     <VueFlow id="studio" v-model:nodes="model.nodes" v-model:edges="model.edges" :node-types="nodeTypes" :edge-types="edgeTypes" :min-zoom=".15" :max-zoom="2.5" :default-edge-options="{type:'traffic'}" :delete-key-code="null" :selection-key-code="canvasTool==='select'" :selection-mode="SelectionMode.Full" :pan-on-drag="canvasTool==='pan'?true:[1,2]" :nodes-draggable="canvasTool==='select'" :nodes-connectable="canvasTool==='select'" :elements-selectable="canvasTool==='select'" :pan-activation-key-code="null" fit-view-on-init @connect="connect" @node-click="selectNode" @edge-click="selectEdge" @selection-end="syncGraphInspector" @pane-click="selected={type:'global'}">
      <Background :gap="22" :size="1" pattern-color="var(--grid-dot)"/>
-     <Controls :show-interactive="false" position="bottom-left"/>
     </VueFlow>
     <div class="canvas-tools" role="toolbar" :aria-label="t('canvasTools')">
      <button :class="{active:canvasTool==='select'}" :aria-pressed="canvasTool==='select'" :aria-label="t('selectTool')" :title="t('selectToolHint')" @click="setCanvasTool('select')"><UIcon name="i-lucide-mouse-pointer-2"/></button>
@@ -345,6 +345,13 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
      <span class="canvas-tool-divider"/>
      <button :disabled="canvasTool!=='select'||!model.nodes.length" :aria-label="t('selectAllGraph')" :title="t('selectAllHint')" @click="selectAllGraph();focusCanvas()"><UIcon name="i-lucide-scan"/></button>
      <button :disabled="canvasTool!=='select'||(!selectionCount&&!node&&!edge)" :aria-label="t('deleteSelection')" :title="t('deleteSelectionHint')" @click="remove(true)"><UIcon name="i-lucide-trash-2"/></button>
+    </div>
+    <div class="canvas-tools canvas-zoom" role="toolbar" :aria-label="t('zoomTools')">
+     <button :aria-label="t('zoomOut')" :title="t('zoomOut')" :disabled="viewport.zoom<=.151" @click="zoomOut()"><UIcon name="i-lucide-minus"/></button>
+     <span class="zoom-value" :aria-label="t('zoomLevel')" role="status">{{Math.round(viewport.zoom*100)}}%</span>
+     <button :aria-label="t('zoomIn')" :title="t('zoomIn')" :disabled="viewport.zoom>=2.499" @click="zoomIn()"><UIcon name="i-lucide-plus"/></button>
+     <span class="canvas-tool-divider"/>
+     <button :aria-label="t('zoomFit')" :title="t('zoomFit')" :disabled="!model.nodes.length" @click="fitView({padding:.18})"><UIcon name="i-lucide-maximize"/></button>
     </div>
     <div v-if="!model.nodes.length" class="empty-canvas"><span><UIcon name="i-lucide-workflow"/></span><h2>{{t('guideEmptyTitle')}}</h2><p>{{t('guideEmptyHint')}}</p><UButton icon="i-lucide-plus" @click="add('source')">{{t('guideSourceAction')}}</UButton></div>
     <div v-if="localIssue&&!issue" class="canvas-error" role="alert">{{localIssue}}</div>

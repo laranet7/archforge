@@ -14,7 +14,7 @@ export interface Config {
 export interface FlowNode { id: string; type: 'component'; position: { x: number; y: number }; data: { kind: Kind; label: string; technology: string; config: Config } }
 export type Route = 'all'|'hit'|'miss'
 export interface FlowEdge { id: string; type: 'traffic'; source: string; target: string; data: { weight: number; route: Route; networkMs: number; method:string; path:string; fallback:boolean; replicaRole?:'primary'|'replica'; lagMs?:number; shardIndex?:number } }
-export const exampleIds=['web','gateway','gatewayChain','failover','breaker','replicas','shards'] as const
+export const exampleIds=['web','gateway','gatewayChain','failover','breaker','replicas','shards','monolith','layered','hexagonal','clean','modularMonolith','microservices','eventDriven','cqrs','cacheAside','cdnStatic','rateLimited'] as const
 export type ExampleId=typeof exampleIds[number]
 export interface Model { version: 1; title: string; resources: Resources; workload: Workload; nodes: FlowNode[]; edges: FlowEdge[]; templates?:Template[]; costs?:CostSettings; faults?:FaultEvent[]; exampleId?:ExampleId }
 export interface Entry { kind: Kind; label: string; technology: string; icon: string; color: string; cpu: number; service: number; base: number; limit: number }

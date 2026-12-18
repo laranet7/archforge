@@ -10,3 +10,4 @@
 | 00007 | Resiliencia, circuit breaker, replicación, sharding y fallos | Implementado, aceptación e integración API/Docker pendientes |
 | 00008 | Laboratorios animados, traces y vista de configuración técnica | Implementado, aceptación pendiente |
 | 00009 | Inicio guiado, plantillas educativas y revisión de arquitectura | Implementado, aceptación e integración API/Docker pendientes |
+| 00010 | Biblioteca de arquitectura y pulido del editor | Implementado, aceptación e integración API/Docker pendientes |

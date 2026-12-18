@@ -1,9 +1,21 @@
 <script setup lang="ts">
-import {onMounted,ref,watch} from 'vue'
+import {onMounted,ref,watch,provide,onBeforeUnmount} from 'vue'
 import App from '../App.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
+import {confirmationKey,type Confirmation} from './confirmation'
 import {request,type Account} from '../domain/auth'
 import {deserialize,type Workspace} from '../domain/workspace'
 import {es,en,type Key} from '../locales/dict'
+const confirmation=ref<Confirmation|null>(null)
+let resolveConfirmation:((value:boolean)=>void)|undefined
+function ask(request:Confirmation):Promise<boolean>{
+ if(resolveConfirmation)return Promise.resolve(false)
+ confirmation.value=request
+ return new Promise(resolve=>{resolveConfirmation=resolve})
+}
+function answer(value:boolean){const resolve=resolveConfirmation;resolveConfirmation=undefined;confirmation.value=null;resolve?.(value)}
+provide(confirmationKey,ask)
+onBeforeUnmount(()=>answer(false))
 const state=ref<'checking'|'login'|'online'|'offline'|'blocked'>('checking')
 const account=ref<Account|null>(null),initialWorkspace=ref<Workspace|undefined>(),username=ref(''),password=ref(''),problem=ref(''),busy=ref(false)
 const lang=ref<'es'|'en'>(localStorage.getItem('archforge.lang')==='en'?'en':'es')
@@ -28,10 +40,11 @@ async function login(){
  }catch{problem.value=t('authUnavailable')}finally{busy.value=false;password.value=''}
 }
 async function logout(){
- if(!window.confirm(t('signOutConfirm')))return
+ const translate=(k:Key)=>(localStorage.getItem('archforge.lang')==='en'?en:es)[k]
+ if(!await ask({title:translate('signOut'),message:translate('signOutConfirm'),accept:translate('signOut'),cancel:translate('cancelAction'),danger:true}))return
  try{const res=await request('/api/auth/logout','POST');if(!res.ok&&res.status!==401)throw Error()
   account.value=null;initialWorkspace.value=undefined;state.value='login';problem.value='';password.value=''
- }catch{window.alert(t('authUnavailable'))}
+ }catch{await ask({title:translate('error'),message:translate('authUnavailable'),accept:translate('close'),cancel:translate('cancelAction'),alert:true})}
 }
 </script>
 <template>
@@ -52,4 +65,5 @@ async function logout(){
    <p v-else class="hint" role="status">{{t('analyzing')}}</p>
   </div></main>
  </UApp>
+ <ConfirmDialog v-if="confirmation" :request="confirmation" @answer="answer"/>
 </template>
