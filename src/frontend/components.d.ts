@@ -19,6 +19,7 @@ declare module 'vue' {
     NumberField: typeof import('./src/components/NumberField.vue')['default']
     PlanningLab: typeof import('./src/components/PlanningLab.vue')['default']
     ProjectHome: typeof import('./src/components/ProjectHome.vue')['default']
+    ProjectSwitcher: typeof import('./src/components/ProjectSwitcher.vue')['default']
     ResilienceLab: typeof import('./src/components/ResilienceLab.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']

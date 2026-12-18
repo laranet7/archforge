@@ -17,6 +17,14 @@ export const emptyWorkspace=():Workspace=>({version:2,activeProjectId:'',activeS
 export function activeProject(w:Workspace):Project{return w.projects.find(p=>p.id===w.activeProjectId)!}
 export function activeScenario(w:Workspace):Scenario{return activeProject(w).scenarios.find(s=>s.id===w.activeScenarioId)!}
 export function select(w:Workspace,p:string,s:string):void{const target=w.projects.find(item=>item.id===p);if(!target?.scenarios.some(item=>item.id===s))fail();w.activeProjectId=p;w.activeScenarioId=s}
+// Selection is navigation, not a design mutation. Save snapshots track content separately.
+export function workspaceContentSignature(w:Workspace):string{return JSON.stringify(w.projects)}
+export function preferredScenario(w:Workspace,projectId:string,remembered?:string):string{
+ const p=w.projects.find(item=>item.id===projectId);if(!p)throw Error('invalidWorkspace')
+ if(projectId===w.activeProjectId&&p.scenarios.some(s=>s.id===w.activeScenarioId))return w.activeScenarioId
+ if(remembered&&p.scenarios.some(s=>s.id===remembered))return remembered
+ return p.scenarios[0]!.id
+}
 export function snapshot(s:Scenario,name:string,model:Model):Version{if(!label(name)||s.versions.length>=MAX_VERSIONS)throw Error('workspaceLimit');const v={id:uid(),name:name.trim(),createdAt:new Date().toISOString(),model:ingest(model)};s.versions.unshift(v);return v}
 export function restoreVersion(s:Scenario,v:string):Model{const found=s.versions.find(x=>x.id===v);if(!found)fail();return ingest(found!.model)}
 export function deserialize(raw:unknown):Workspace{

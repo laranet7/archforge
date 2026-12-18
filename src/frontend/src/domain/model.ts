@@ -109,6 +109,12 @@ export function topological(m:Model): FlowNode[]|null {
  for(let i=0;i<ready.length;i++){const n=ready[i]!;order.push(n);for(const id of out.get(n.id)??[]){const d=degree.get(id)!-1;degree.set(id,d);if(d===0)ready.push(m.nodes.find(n=>n.id===id)!)}}
  return order.length===m.nodes.length?order:null
 }
+// Removing graph elements also removes their incident edges and scheduled faults.
+export function removeGraphElements(model:Model,nodeIds:readonly string[],edgeIds:readonly string[]):Model{
+ const nodes=new Set(nodeIds),edges=new Set(edgeIds)
+ for(const e of model.edges)if(nodes.has(e.source)||nodes.has(e.target))edges.add(e.id)
+ return {...model,nodes:model.nodes.filter(n=>!nodes.has(n.id)),edges:model.edges.filter(e=>!edges.has(e.id)),...(model.faults?{faults:model.faults.filter(f=>f.targetType==='node'?!nodes.has(f.targetId):!edges.has(f.targetId))}:{})}
+}
 export function ingest(raw: unknown):Model {
  const issues=validate(raw,true); if(issues.length)throw new Error(issues[0])
  const x=raw as Model

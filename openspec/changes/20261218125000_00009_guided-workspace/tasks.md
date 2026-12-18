@@ -4,3 +4,6 @@
 - [x] QA/CQ: pruebas unitarias, typecheck, build frontend y smoke Chromium escritorio/móvil.
 - [ ] QA: integración real .NET/Docker y PostgreSQL, prueba de guardado conectado.
 - [ ] PO: aceptación y PR/CI a main.
+- [x] FE/UX: selector global de proyectos y contextual de escenarios, memoria de sesión e indicador de cambios pendientes.
+- [x] FE/SEC: herramientas del canvas, selección individual/múltiple, borrado acotado y limpieza de conexiones y fallos.
+- [x] QA/CQ/LOC: 57 pruebas TypeScript, paridad 596 claves, build y tres smoke UI Chromium (incluido guardado concurrente con API simulada).

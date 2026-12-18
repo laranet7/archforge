@@ -6,11 +6,12 @@ import {MAX_PROJECTS} from '../domain/workspace'
 import type {Resources} from '../domain/model'
 import NumberField from './NumberField.vue'
 const props=defineProps<{workspace:Workspace;connected:boolean;recovery:boolean}>()
-const emit=defineEmits<{create:[string,Resources,boolean];open:[string,string];remove:[string];import:[File];load:[]}>()
+const emit=defineEmits<{create:[string,Resources,boolean];open:[string];remove:[string];import:[File];load:[]}>()
 const t=inject(translationKey)!,name=ref(''),resources=ref<Resources>({cores:4,memoryMb:8192,os:'Linux'}),demo=ref(false),dialog=ref<HTMLDialogElement|null>(null),file=ref<HTMLInputElement|null>(null),nameInput=ref<HTMLInputElement|null>(null),query=ref('')
 const filtered=computed(()=>props.workspace.projects.filter(p=>p.name.toLowerCase().includes(query.value.toLowerCase())))
 function begin(example=false){demo.value=example;name.value=example?t('exampleProjectName'):'';resources.value={cores:4,memoryMb:8192,os:'Linux'};dialog.value?.showModal();void nextTick(()=>nameInput.value?.focus())}
 function create(){if(!name.value.trim()||props.workspace.projects.length>=MAX_PROJECTS)return;emit('create',name.value.trim(),{...resources.value},demo.value);dialog.value?.close()}
+defineExpose({begin})
 function selectFile(e:Event){const input=e.target as HTMLInputElement;if(input.files?.[0])emit('import',input.files[0]);input.value=''}
 </script>
 <template>
@@ -25,7 +26,7 @@ function selectFile(e:Event){const input=e.target as HTMLInputElement;if(input.f
   </div>
   <div v-else class="home-grid">
    <article v-for="p in filtered" :key="p.id" class="project-card">
-    <button class="project-card-main" @click="emit('open',p.id,p.id===workspace.activeProjectId?workspace.activeScenarioId:p.scenarios[0]!.id)">
+    <button class="project-card-main" @click="emit('open',p.id)">
      <span class="project-card-visual"><UIcon name="i-lucide-workflow"/><span class="project-mini-dots"><i/><i/><i/></span></span>
      <span class="project-card-info"><strong>{{p.name}}</strong><small>{{p.scenarios.length}} {{t('scenarios')}} · {{p.scenarios.reduce((sum,s)=>sum+s.model.nodes.length,0)}} {{t('componentCount')}}</small></span><UIcon name="i-lucide-arrow-right"/>
     </button>

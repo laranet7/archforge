@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {blankModel,makeNode,makeEdge,ingest,validate,initial} from './model.ts'
+import {blankModel,makeNode,makeEdge,ingest,validate,initial,removeGraphElements} from './model.ts'
 import {emptyWorkspace,project,select,deserialize,activeScenario} from './workspace.ts'
 import {simulate} from './simulation.ts'
 test('blank designs persist with zero nodes/endpoints but are not runnable',()=>{
@@ -38,4 +38,14 @@ test('single-target balancer is an advisory, not an invalid architecture; exampl
  const second=makeNode('apiGateway',550,420,'gw2');m.nodes.push(second);m.edges.push(makeEdge('lb','gw2'))
  assert.ok(!reviewArchitecture(m).some(f=>f.nodeId==='lb'&&f.code==='ruleBalancerSingle'))
  assert.ok(reviewArchitecture(m).some(f=>f.nodeId==='gw2'&&f.code==='ruleGatewayMissing'))
+})
+test('batch graph deletion removes incident edges and their faults while preserving unrelated graph and settings',()=>{
+ const m=initial(),removed=m.nodes[1]!.id,incident=m.edges.find(e=>e.source===removed||e.target===removed)!,other=m.edges.find(e=>e.source!==removed&&e.target!==removed)!
+ m.faults=[{id:'f-node',targetType:'node',targetId:removed,kind:'outage',startSec:1,durationSec:2,value:0},{id:'f-incident',targetType:'edge',targetId:incident.id,kind:'loss',startSec:1,durationSec:2,value:10},{id:'f-other',targetType:'edge',targetId:other.id,kind:'loss',startSec:1,durationSec:2,value:10}]
+ const partial=removeGraphElements(m,[removed],[])
+ assert.ok(!partial.nodes.some(n=>n.id===removed))
+ assert.ok(!partial.edges.some(e=>e.source===removed||e.target===removed))
+ assert.deepEqual(partial.faults?.map(f=>f.id),['f-other']);assert.equal(validate(partial,true).length,0)
+ const all=removeGraphElements(m,m.nodes.map(n=>n.id),m.edges.map(e=>e.id))
+ assert.equal(all.nodes.length,0);assert.equal(all.edges.length,0);assert.equal(all.faults?.length,0);assert.deepEqual(all.workload,m.workload);assert.equal(validate(all,true).length,0);assert.ok(m.nodes.length>0)
 })

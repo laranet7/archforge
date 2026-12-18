@@ -12,3 +12,7 @@ La aceptación inicial mostró que abrir un escenario de ejemplo automáticament
 
 ## Fuera de alcance
 Certificación de arquitectura, despliegue de infraestructura, optimización automática, respaldo de datos al borrar proyectos, test de carga real. Las reglas son heurísticas del modelo.
+
+## Refinamiento de aceptación
+- Selector de proyecto en header, buscador y acceso a creación/biblioteca; selector de escenario en el contexto lateral. Conservar borradores y avisar cambios pendientes al navegar.
+- Herramientas flecha y mano, selección múltiple mediante rectángulo o Ctrl/⌘ + A y eliminación individual/múltiple con Suprimir. Panning independiente de los componentes; protección del teclado de formularios y limpieza de dependencias.

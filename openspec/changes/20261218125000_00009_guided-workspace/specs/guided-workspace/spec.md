@@ -15,3 +15,11 @@ WHEN a template is selected THEN the application SHALL explain its purpose, flow
 WHEN a diagram is reviewed THEN the application SHALL distinguish engine constraints from heuristic structural findings, identifying affected nodes without preventing intentionally degraded simulations.
 ### Requirement: Contextual project navigation
 WHEN entering a project THEN the application SHALL show context-scoped design, catalog, configuration, learning, analysis and management navigation alongside the global project access. Advanced groups SHALL be collapsed initially and the component catalog SHALL share the contextual panel.
+
+### Requirement: Quick project and scenario switching
+WHEN a user switches projects or scenarios THEN the editor SHALL preserve the previous design in the workspace, stop and reset simulation, clear transient selection and restore the last valid scenario of the selected project during the session.
+WHEN connected content differs from the last successful save THEN the editor SHALL expose unsaved state and warn before switching or reloading. Saving an earlier snapshot SHALL NOT overwrite subsequent changes.
+### Requirement: Canvas manipulation modes and scoped deletion
+WHEN selection mode is active THEN the user SHALL be able to inspect or move individual nodes, select edges, marquee-select nodes, select all graph elements and clear selection.
+WHEN pan mode is active THEN dragging SHALL move only the viewport, without selecting, connecting or relocating graph elements.
+WHEN Delete is pressed within the canvas in selection mode THEN the editor SHALL remove the selected elements (after confirmation for multiple elements), incident edges and affected scheduled faults, while preserving the remaining model and other scenarios. Editable inputs SHALL NOT trigger graph deletion.

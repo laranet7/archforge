@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import {computed,ref,watch,provide,onBeforeUnmount,nextTick,markRaw,defineAsyncComponent} from 'vue'
-import {VueFlow,useVueFlow,type Connection,type NodeMouseEvent,type EdgeMouseEvent} from '@vue-flow/core'
+import {computed,ref,watch,provide,onMounted,onBeforeUnmount,nextTick,markRaw,defineAsyncComponent} from 'vue'
+import {VueFlow,useVueFlow,type Connection,SelectionMode,type NodeMouseEvent,type EdgeMouseEvent} from '@vue-flow/core'
 import {Background} from '@vue-flow/background'
 import {Controls} from '@vue-flow/controls'
 import ComponentNode from './components/ComponentNode.vue'
 import TrafficEdge from './components/TrafficEdge.vue'
 import NumberField from './components/NumberField.vue'
 import ProjectHome from './components/ProjectHome.vue'
+import ProjectSwitcher from './components/ProjectSwitcher.vue'
 import {reviewArchitecture} from './domain/architecture-review'
-import {readWorkspace,activeProject,activeScenario,deserialize,emptyWorkspace,project,scenario,select,MAX_PROJECTS,MAX_SCENARIOS,MAX_BYTES,type Workspace} from './domain/workspace'
-import {catalog,initial,blankModel,ingest,makeNode,makeEdge,uid,validate,entry,type Model,type Kind,type Route,type FlowEdge,type Resources,type ExampleId} from './domain/model'
+import {readWorkspace,activeProject,activeScenario,deserialize,emptyWorkspace,project,scenario,select,MAX_PROJECTS,MAX_SCENARIOS,MAX_BYTES,workspaceContentSignature,preferredScenario,type Workspace} from './domain/workspace'
+import {catalog,initial,blankModel,ingest,makeNode,makeEdge,uid,validate,entry,removeGraphElements,type Model,type Kind,type Route,type FlowEdge,type Resources,type ExampleId} from './domain/model'
 import {simulate,emptyResult,freshState,trafficColor,type Advice,type StatusCode} from './domain/simulation'
 import {es,en,type Key} from './locales/dict'
 import {liveKey,playingKey,translationKey,visualKey} from './components/context'
@@ -31,11 +32,19 @@ const lab=ref<'advice'|'benchmarks'|'costs'|'templates'|null>(null),accountOpen=
 const WorkspaceManager=defineAsyncComponent(()=>import('./components/WorkspaceManager.vue'))
 const key='archforge.workspace.v2'
 const loaded=props.account?{value:props.initialWorkspace?deserialize(props.initialWorkspace):emptyWorkspace(),recovery:false}:readWorkspace(localStorage),workspaceState=ref<Workspace>(loaded.value),recovery=ref(loaded.recovery)
+const homeRef=ref<InstanceType<typeof ProjectHome>|null>(null),serverBusy=ref(false),savedSignature=ref(workspaceContentSignature(loaded.value)),rememberedScenarios=new Map<string,string>()
 const view=ref<'home'|'studio'>('home'),selectedModel=(w:Workspace)=>w.projects.length?ingest(activeScenario(w).model):blankModel('Untitled')
 const model=ref<Model>(selectedModel(workspaceState.value)),showGuide=ref(true),hasRun=ref(false),newEndpointId=ref('')
 const manager=ref<'projects'|'versions'|'compare'|null>(null)
 const projectName=computed(()=>workspaceState.value.projects.length?activeProject(workspaceState.value).name:'')
 const scenarioName=computed(()=>workspaceState.value.projects.length?activeScenario(workspaceState.value).name:'')
+const projectScenarios=computed(()=>workspaceState.value.projects.length?activeProject(workspaceState.value).scenarios:[])
+const dirty=computed(()=>{if(!props.account)return false;try{return workspaceContentSignature(syncWorkspace())!==savedSignature.value}catch{return true}})
+watch(()=>[workspaceState.value.activeProjectId,workspaceState.value.activeScenarioId] as const,([p,s])=>{if(p&&s)rememberedScenarios.set(p,s)},{immediate:true,flush:'sync'})
+function warnUnsaved(){if(dirty.value)toast(t('unsavedSwitchHint'))}
+function beforeUnload(event:BeforeUnloadEvent){if(dirty.value){event.preventDefault();event.returnValue=''}}
+onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
+
 const lang=ref<'es'|'en'>(localStorage.getItem('archforge.lang')==='en'?'en':'es')
 const dark=ref(localStorage.getItem('archforge.theme')!=='light')
 watch(lang,v=>{localStorage.setItem('archforge.lang',v);document.documentElement.lang=v},{immediate:true})
@@ -56,7 +65,31 @@ const metrics=computed(()=>node.value?live.value.node[node.value.id]:undefined)
 const selectedCatalog=computed(()=>node.value?entry(node.value.data.kind):undefined)
 const filteredTemplates=computed(()=>(model.value.templates??[]).filter(c=>[c.name,c.technology].join(' ').toLowerCase().includes(query.value.toLowerCase())))
 const filtered=computed(()=>catalog.filter(c=>[t(c.kind),c.technology].join(' ').toLowerCase().includes(query.value.toLowerCase())))
-const {screenToFlowCoordinate,fitView}=useVueFlow({id:'studio'})
+const {screenToFlowCoordinate,fitView,getNodes,getEdges,getSelectedNodes,getSelectedEdges,addSelectedElements,removeSelectedElements}=useVueFlow({id:'studio'})
+const canvasRef=ref<HTMLElement|null>(null),canvasTool=ref<'select'|'pan'>('select')
+const graphSelection=computed(()=>({nodes:getSelectedNodes.value.map(n=>n.id),edges:getSelectedEdges.value.map(e=>e.id)}))
+const selectionCount=computed(()=>graphSelection.value.nodes.length+graphSelection.value.edges.length)
+const multipleSelection=computed(()=>selectionCount.value>1)
+function clearSelection(){removeSelectedElements();selected.value={type:'global'}}
+function focusCanvas(){canvasRef.value?.focus({preventScroll:true})}
+function setCanvasTool(tool:'select'|'pan'){canvasTool.value=tool;if(tool==='pan')clearSelection();focusCanvas()}
+function syncGraphInspector(){
+ if(canvasTool.value!=='select')return
+ const {nodes,edges}=graphSelection.value
+ if(nodes.length===1&&edges.length===0){selected.value={type:'node',id:nodes[0]};drawer.value='inspector'}
+ else if(edges.length===1&&nodes.length===0){selected.value={type:'edge',id:edges[0]};drawer.value='inspector'}
+ else {selected.value={type:'global'};if(nodes.length+edges.length>1)drawer.value='inspector'}
+}
+function selectAllGraph(){removeSelectedElements();addSelectedElements([...getNodes.value,...getEdges.value]);void nextTick(syncGraphInspector)}
+function canvasKeyboard(event:KeyboardEvent){
+ if(event.defaultPrevented||event.isComposing||event.repeat||event.target instanceof Element&&event.target.closest('input,textarea,select,button,[contenteditable]:not([contenteditable="false"]),dialog'))return
+ if(event.key==='Escape'){clearSelection();focusCanvas();return}
+ if(canvasTool.value!=='select')return
+ if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){event.preventDefault();selectAllGraph()}
+ else if(event.key==='Delete'&&(selectionCount.value||node.value||edge.value)){event.preventDefault();remove(true)}
+}
+function canvasPointer(event:PointerEvent){if(event.target instanceof Element&&event.target.closest('.vue-flow')&&!event.target.closest('button'))focusCanvas()}
+
 function fitAfterLoad(){void nextTick(()=>{requestAnimationFrame(()=>{requestAnimationFrame(()=>fitView({padding:.16}))});setTimeout(()=>fitView({padding:.16}),150)})}
 const nodeTypes={component:markRaw(ComponentNode)},edgeTypes={traffic:markRaw(TrafficEdge)}
 const fmt=(n:number)=>Number.isFinite(n)?new Intl.NumberFormat(lang.value==='es'?'es-CL':'en-US',{maximumFractionDigits:1}).format(n):'∞'
@@ -100,8 +133,8 @@ function step(){if(!canSimulate.value){toast(t('guideWaiting'));return}stop();ha
 function reset(){stop();hasRun.value=false;simState.value=freshState();lastTickStart=freshState();history.value=[];failedHistory.value=[];activeHistory.value=[];refresh()}
 watch(speed,()=>{if(playing.value)arm()})
 watch(traceId,()=>refresh())
-function openTrace(){selected.value={type:'trace'};drawer.value='inspector';if(!traceId.value)traceId.value=model.value.workload.endpoints[0]?.id??''}
-function inspectTarget(type:'node'|'edge',id:string){selected.value={type,id};drawer.value='inspector'}
+function openTrace(){removeSelectedElements();selected.value={type:'trace'};drawer.value='inspector';if(!traceId.value)traceId.value=model.value.workload.endpoints[0]?.id??''}
+function inspectTarget(type:'node'|'edge',id:string){removeSelectedElements();selected.value={type,id};drawer.value='inspector'}
 function openResilience(tab:'library'|'faults'){try{ingest(model.value);stop();resilienceOpen.value=tab}catch{toast(t('invalidDocument'))}}
 function syncWorkspace():Workspace{
  const next=deserialize(workspaceState.value);if(next.projects.length)activeScenario(next).model=ingest(model.value);return deserialize(next)
@@ -122,14 +155,22 @@ function openManager(tab:'projects'|'versions'|'compare'){
  try{stop();workspaceState.value=syncWorkspace();manager.value=tab}catch(error){toast(t((error instanceof Error&&error.message in es?error.message:'error') as Key))}
 }
 function applyWorkspace(next:Workspace,reload:boolean){
- try{const clean=deserialize(next);workspaceState.value=clean;if(!clean.projects.length){view.value='home';manager.value=null;reload=true}if(reload){stop();model.value=selectedModel(clean);selected.value={type:'global'};traceId.value='';impactTarget.value='';newEndpointId.value='';reset();showGuide.value=!canSimulate.value;if(view.value==='studio')fitAfterLoad()}
+ try{const clean=deserialize(next);workspaceState.value=clean;if(!clean.projects.length){view.value='home';manager.value=null;reload=true}if(reload){stop();clearSelection();canvasTool.value='select';model.value=selectedModel(clean);traceId.value='';impactTarget.value='';newEndpointId.value='';reset();showGuide.value=!canSimulate.value;if(view.value==='studio')fitAfterLoad()}
   if(!props.account&&!recovery.value)localStorage.setItem(key,JSON.stringify(clean))
  }catch(error){toast(t((error instanceof Error&&error.message in es?error.message:'error') as Key))}
 }
 function showProjectMenu(){sidebarMode.value='project';drawer.value=drawer.value==='catalog'?'none':'catalog'}
 function showComponents(){sidebarMode.value='components';drawer.value='catalog'}
-function goHome(){try{stop();templateDialog.value=null;reviewOpen.value=false;workspaceState.value=syncWorkspace();view.value='home';drawer.value='none';saveLocal()}catch{toast(t('invalidDocument'))}}
-function openProject(projectId:string,scenarioId:string){try{const next=syncWorkspace();select(next,projectId,scenarioId);view.value='studio';sidebarMode.value='project';drawer.value='none';applyWorkspace(next,true)}catch{toast(t('invalidWorkspace'))}}
+function goHome(){try{stop();templateDialog.value=null;reviewOpen.value=false;workspaceState.value=syncWorkspace();view.value='home';drawer.value='none';saveLocal();warnUnsaved();return true}catch{toast(t('invalidDocument'));return false}}
+function quickCreate(){if(view.value==='studio'&&!goHome())return;void nextTick(()=>homeRef.value?.begin())}
+function openProject(projectId:string,scenarioId?:string){
+ try{const next=syncWorkspace(),target=scenarioId??preferredScenario(next,projectId,rememberedScenarios.get(projectId))
+  if(view.value==='studio'&&next.activeProjectId===projectId&&next.activeScenarioId===target)return true
+  select(next,projectId,target);view.value='studio';sidebarMode.value='project';drawer.value='none';applyWorkspace(next,true);warnUnsaved();return true
+ }catch{toast(t('invalidWorkspace'));return false}
+}
+function switchScenario(event:Event){const input=event.target as HTMLSelectElement;if(!openProject(workspaceState.value.activeProjectId,input.value))input.value=workspaceState.value.activeScenarioId}
+
 function createProject(name:string,resources:Resources,example:boolean){try{const next=syncWorkspace();if(next.projects.length>=MAX_PROJECTS)throw Error('workspaceLimit');const m=example?initial():blankModel(name);m.title=name;m.resources=resources;const p=project(name,m,t('baseline'));next.projects.push(p);select(next,p.id,p.scenarios[0]!.id);view.value='studio';sidebarMode.value='project';drawer.value='none';applyWorkspace(next,true);showGuide.value=true}catch(e){toast(t((e instanceof Error&&e.message in es?e.message:'error') as Key))}}
 function removeProject(id:string){if(!window.confirm(t('confirmProjectDelete')))return;try{const next=syncWorkspace();next.projects=next.projects.filter(p=>p.id!==id);if(!next.projects.length){applyWorkspace(emptyWorkspace(),true);return}if(next.activeProjectId===id){const p=next.projects[0]!;select(next,p.id,p.scenarios[0]!.id)}applyWorkspace(next,true)}catch{toast(t('invalidWorkspace'))}}
 async function importHome(file:File){try{if(file.size>MAX_BYTES*2)throw Error('workspaceLimit');const raw=JSON.parse(await file.text());if(raw?.version===1){const next=syncWorkspace();if(next.projects.length>=MAX_PROJECTS)throw Error('workspaceLimit');const m=ingest(raw),p=project(m.title,m,t('baseline'));next.projects.push(p);select(next,p.id,p.scenarios[0]!.id);applyWorkspace(next,true)}else{const imported=deserialize(raw);if(!window.confirm(t('confirmWorkspaceImport')))return;applyWorkspace(imported,true)}toast(t('loaded'))}catch{toast(t('invalidWorkspace'))}}
@@ -137,17 +178,18 @@ const simulationSignature=()=>JSON.stringify({resources:model.value.resources,wo
 let signature=simulationSignature()
 watch(model,()=>{const next=simulationSignature();if(signature!==next){signature=next;if(!canSimulate.value){stop();hasRun.value=false}simState.value=freshState();lastTickStart=freshState();if(traceId.value&&!model.value.workload.endpoints.some(ep=>ep.id===traceId.value))traceId.value='';const [kind,id]=impactTarget.value.split(':');if(id&&!(kind==='edge'?model.value.edges:model.value.nodes).some(item=>item.id===id))impactTarget.value='';history.value=[];failedHistory.value=[];activeHistory.value=[];refresh(playing.value)}
  else if(!playing.value)refresh();if(saveTimer)clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveLocal(),450)},{deep:true})
-onBeforeUnmount(()=>{stop();clearTimeout(saveTimer);saveLocal()})
-function selectNode(e:NodeMouseEvent){selected.value={type:'node',id:e.node.id};drawer.value='inspector'}
-function selectEdge(e:EdgeMouseEvent){selected.value={type:'edge',id:e.edge.id};drawer.value='inspector'}
-function selectGlobal(){selected.value={type:'global'};drawer.value='inspector'}
+onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeUnload);stop();clearTimeout(saveTimer);saveLocal()})
+function selectNode(_e:NodeMouseEvent){void nextTick(syncGraphInspector)}
+function selectEdge(_e:EdgeMouseEvent){void nextTick(syncGraphInspector)}
+function selectGlobal(){clearSelection();drawer.value='inspector'}
 function add(kind:Kind,position?:{x:number;y:number}){
+ removeSelectedElements();canvasTool.value='select'
  if(kind==='source'&&model.value.nodes.some(n=>n.data.kind==='source')){toast(t('oneSource'));return}
  if(model.value.nodes.length>=100){toast(t('documentLimit'));return}
  const p=position??{x:model.value.nodes.length?Math.min(99500,Math.max(0,...model.value.nodes.map(n=>n.position.x))+300):0,y:120}
  const n=makeNode(kind,p.x,p.y);n.data.label=t(kind);model.value.nodes.push(n);selected.value={type:'node',id:n.id};drawer.value='inspector';if(!position)fitAfterLoad()
 }
-function addTemplate(id:string,position?:{x:number;y:number}){try{const template=ingest(model.value).templates?.find(n=>n.id===id);if(!template||model.value.nodes.length>=100)throw Error();const p=position??{x:Math.min(99500,Math.max(0,...model.value.nodes.map(n=>n.position.x))+245),y:120};const n=makeNode(template.kind,p.x,p.y);n.data={kind:template.kind,label:template.name,technology:template.technology,config:structuredClone(template.config)};model.value.nodes.push(n);selected.value={type:'node',id:n.id};drawer.value='inspector';fitAfterLoad()}catch{toast(t('invalidTemplates'))}}
+function addTemplate(id:string,position?:{x:number;y:number}){removeSelectedElements();canvasTool.value='select';try{const template=ingest(model.value).templates?.find(n=>n.id===id);if(!template||model.value.nodes.length>=100)throw Error();const p=position??{x:Math.min(99500,Math.max(0,...model.value.nodes.map(n=>n.position.x))+245),y:120};const n=makeNode(template.kind,p.x,p.y);n.data={kind:template.kind,label:template.name,technology:template.technology,config:structuredClone(template.config)};model.value.nodes.push(n);selected.value={type:'node',id:n.id};drawer.value='inspector';fitAfterLoad()}catch{toast(t('invalidTemplates'))}}
 function dragTemplate(e:DragEvent,id:string){e.dataTransfer?.setData('application/archforge-template',id);if(e.dataTransfer)e.dataTransfer.effectAllowed='copy'}
 function drag(e:DragEvent,kind:Kind){e.dataTransfer?.setData('application/archforge',kind);if(e.dataTransfer)e.dataTransfer.effectAllowed='copy'}
 function drop(e:DragEvent){const template=e.dataTransfer?.getData('application/archforge-template');if(template){addTemplate(template,screenToFlowCoordinate({x:e.clientX,y:e.clientY}));return}const kind=e.dataTransfer?.getData('application/archforge') as Kind;if(catalog.some(c=>c.kind===kind)) add(kind,screenToFlowCoordinate({x:e.clientX,y:e.clientY}))}
@@ -161,34 +203,38 @@ function connect(c:Connection){
  if(source.data.kind==='replicaRouter'){e.data.replicaRole=links.some(e=>e.data.replicaRole==='primary')?'replica':'primary';e.data.lagMs=0}
  if(source.data.kind==='shardRouter'){const count=source.data.config.shard?.count??2,index=Array.from({length:count},(_,i)=>i).find(i=>!links.some(e=>e.data.shardIndex===i));if(index===undefined){toast(t('shardHint'));return}e.data.shardIndex=index}
  const candidate={...model.value,edges:[...model.value.edges,e]},errors=validate(candidate,true)
- if(errors.length){toast(t(errors[0] as Key));return}model.value.edges.push(e);selected.value={type:'edge',id:e.id}
+ if(errors.length){toast(t(errors[0] as Key));return}model.value.edges.push(e);removeSelectedElements();selected.value={type:'edge',id:e.id}
 }
-function remove(){
- const removedEdges=new Set<string>();let removedNode:string|undefined
- if(node.value){const id=node.value.id;removedNode=id;for(const e of model.value.edges)if(e.source===id||e.target===id)removedEdges.add(e.id);model.value.nodes=model.value.nodes.filter(n=>n.id!==id);model.value.edges=model.value.edges.filter(e=>!removedEdges.has(e.id))}
- else if(edge.value){removedEdges.add(edge.value.id);model.value.edges=model.value.edges.filter(e=>!removedEdges.has(e.id))}
- if(model.value.faults)model.value.faults=model.value.faults.filter(f=>f.targetType==='node'?f.targetId!==removedNode:!removedEdges.has(f.targetId))
- selected.value={type:'global'}
+function remove(useGraphSelection=false){
+ const nodes=useGraphSelection&&selectionCount.value?graphSelection.value.nodes:node.value?[node.value.id]:[]
+ const edges=useGraphSelection&&selectionCount.value?graphSelection.value.edges:edge.value?[edge.value.id]:[]
+ if(!nodes.length&&!edges.length)return
+ if(nodes.length+edges.length>1&&!window.confirm(t('confirmDeleteSelection'))){focusCanvas();return}
+ if(!useGraphSelection&&multipleSelection.value)clearSelection()
+ stop();model.value=removeGraphElements(model.value,nodes,edges);clearSelection();focusCanvas()
 }
 function addEndpoint(){if(model.value.workload.endpoints.length>=100)return;newEndpointId.value=uid();model.value.workload.endpoints.push({id:newEndpointId.value,method:'GET',path:'/api/resource',weight:1,calls:1,complexity:1,client:'Web',credentialsPct:100,durationFactor:1})}
 function setRoute(e:FlowEdge,route:Route){const previous=e.data.route;e.data.route=route;const errors=validate(model.value,true);if(errors.length){e.data.route=previous;toast(t(errors[0] as Key))}}
-function replace(m:Model){stop();model.value=ingest(m);selected.value={type:'global'};traceId.value='';impactTarget.value='';reset();saveLocal();fitAfterLoad()}
+function replace(m:Model){stop();clearSelection();canvasTool.value='select';model.value=ingest(m);traceId.value='';impactTarget.value='';reset();saveLocal();fitAfterLoad()}
 function download(){try{const data=JSON.stringify(ingest(model.value),null,2);const a=document.createElement('a');const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.href=url;a.download='archforge-flow.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch{toast(t('error'))}}
 async function upload(e:Event){const input=e.target as HTMLInputElement,f=input.files?.[0];try{if(!f)return;if(f.size>2_000_000)throw Error('documentLimit');replace(ingest(JSON.parse(await f.text())));toast(t('loaded'))}catch(err){toast(t((err instanceof Error&&err.message in es?err.message:'invalidDocument') as Key))}finally{input.value=''}}
 async function server(method:'GET'|'PUT'){
+ if(serverBusy.value)return
+ if(!props.account){toast(t('noServer'));return}
+ serverBusy.value=true
  try{
-  if(!props.account){toast(t('noServer'));return}
   const next=method==='PUT'?syncWorkspace():null
-  let res=await request('/api/workspace',method,next??undefined)
+  const sentSignature=next?workspaceContentSignature(next):null
+  let legacy=false,res=await request('/api/workspace',method,next??undefined)
   if(method==='GET'&&res.status===404&&props.account.role==='admin'){
-   res=await request('/api/legacy-workspace')
+   legacy=true;res=await request('/api/legacy-workspace')
    if(res.status===404)res=await request('/api/architecture')
   }
   if(res.status===401){toast(t('sessionExpired'));return}
   if(!res.ok)throw Error()
-  if(method==='GET'){const next=deserialize(await res.json());if(!window.confirm(t('confirmWorkspaceImport')))return;applyWorkspace(next,true);toast(t('loaded'))}
-  else {workspaceState.value=next!;toast(t('serverSaved'))}
- }catch{toast(t('noServer'))}
+  if(method==='GET'){const next=deserialize(await res.json());if(!window.confirm(t('confirmWorkspaceImport')))return;applyWorkspace(next,true);if(!legacy)savedSignature.value=workspaceContentSignature(next);toast(legacy?t('unsavedSwitchHint'):t('loaded'))}
+  else {savedSignature.value=sentSignature!;toast(dirty.value?t('savedSnapshotPending'):t('serverSaved'))}
+ }catch{toast(t('noServer'))}finally{serverBusy.value=false}
 }
 function spark(values:number[],ceiling=Math.max(1,...values)){return values.map((v,i)=>`${i/(Math.max(1,values.length-1))*150},${35-v/ceiling*31}`).join(' ')}
 const historyMax=computed(()=>Math.max(1,...history.value,...failedHistory.value))
@@ -206,17 +252,17 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
 <template>
 <UApp>
 <div class="app-shell">
- <header class="topbar">
+ <header class="topbar" :class="{'has-project-switch':workspaceState.projects.length>0}">
   <div class="brand"><span class="brand-mark"><UIcon name="i-lucide-boxes"/></span><strong>ArchForge</strong><span class="brand-divider"/> <span class="muted">{{t('studio')}}</span></div>
-  <button v-if="view==='studio'" class="top-project" :aria-label="t('workspace')" @click="goHome"><UIcon name="i-lucide-folder-open"/><span>{{projectName}} / {{scenarioName}}</span><span class="pill"> {{t(props.account?'connected':'local')}}</span></button>
-  <div class="top-actions">
+  <ProjectSwitcher v-if="workspaceState.projects.length" :projects="workspaceState.projects" :active-id="view==='studio'?workspaceState.activeProjectId:''" :connected="!!props.account" :dirty="dirty" @select="openProject" @create="quickCreate" @home="goHome"/>
+  <div class="top-actions"><span v-if="dirty&&!workspaceState.projects.length" class="switch-dirty" role="status">{{t('unsavedChanges')}}</span>
    <UButton :aria-label="t('theme')" color="neutral" variant="ghost" :icon="dark?'i-lucide-sun':'i-lucide-moon'" @click="dark=!dark"/>
    <UButton :aria-label="t('language')" color="neutral" variant="ghost" @click="lang=lang==='es'?'en':'es'">{{lang.toUpperCase()}}</UButton>
-   <UButton color="neutral" variant="outline" icon="i-lucide-save" @click="saveLocal(true)">{{t('save')}}</UButton>
+   <UButton color="neutral" variant="outline" icon="i-lucide-save" :loading="serverBusy" @click="saveLocal(true)">{{t('save')}}</UButton>
    <UButton v-if="view==='studio'" :disabled="!canSimulate&&!playing" :color="playing?'warning':'primary'" :icon="playing?'i-lucide-pause':'i-lucide-play'" @click="start">{{playing?t('pause'):t('run')}}</UButton>
   </div>
  </header>
- <div v-if="view==='home'" class="workspace home-workspace"><nav class="rail global-rail"><button class="active" :title="t('myProjects')" :aria-label="t('myProjects')"><UIcon name="i-lucide-folder-open"/></button><span class="rail-space"/><button v-if="props.account" :title="t('account')" :aria-label="t('account')" @click="accountOpen=true"><UIcon name="i-lucide-user"/></button></nav><ProjectHome :workspace="workspaceState" :connected="!!props.account" :recovery="recovery" @create="createProject" @open="openProject" @remove="removeProject" @import="importHome" @load="server('GET')"/></div>
+ <div v-if="view==='home'" class="workspace home-workspace"><nav class="rail global-rail"><button class="active" :title="t('myProjects')" :aria-label="t('myProjects')"><UIcon name="i-lucide-folder-open"/></button><span class="rail-space"/><button v-if="props.account" :title="t('account')" :aria-label="t('account')" @click="accountOpen=true"><UIcon name="i-lucide-user"/></button></nav><ProjectHome ref="homeRef" :workspace="workspaceState" :connected="!!props.account" :recovery="recovery" @create="createProject" @open="openProject" @remove="removeProject" @import="importHome" @load="server('GET')"/></div>
  <div v-else class="workspace">
   <nav class="rail global-rail">
    <button :title="t('backProjects')" :aria-label="t('backProjects')" @click="goHome"><UIcon name="i-lucide-folder-open"/></button>
@@ -226,11 +272,11 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
    <button v-if="props.account" :title="t('account')" :aria-label="t('account')" @click="accountOpen=true"><UIcon name="i-lucide-user"/></button>
   </nav>
   <aside class="catalog-panel" :class="{'mobile-open':drawer==='catalog'}">
-   <div class="panel-heading"><div class="context-project-heading"><span class="eyebrow">{{t('project')}}</span><h2>{{projectName}}</h2><button class="context-scenario" @click="openManager('projects')">{{scenarioName}} <UIcon name="i-lucide-folder-open"/></button></div><UButton class="mobile-only" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('close')" @click="drawer='none'"/></div>
+   <div class="panel-heading"><div class="context-project-heading"><span class="eyebrow">{{t('project')}}</span><h2>{{projectName}}</h2><label class="scenario-switch-label">{{t('scenario')}}<select :value="workspaceState.activeScenarioId" :aria-label="t('switchScenario')" @change="switchScenario"><option v-for="s in projectScenarios" :key="s.id" :value="s.id">{{s.name}}</option></select></label></div><UButton class="mobile-only" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('close')" @click="drawer='none'"/></div>
    <div class="context-tabs"><button :class="{active:sidebarMode==='project'}" @click="sidebarMode='project'">{{t('projectTab')}}</button><button :class="{active:sidebarMode==='components'}" @click="sidebarMode='components'">{{t('componentsTab')}}</button></div>
    <nav v-if="sidebarMode==='project'" class="project-menu" :aria-label="t('projectMenu')">
     <section><h3>{{t('designGroup')}}</h3>
-     <button class="context-active" @click="drawer='none';selected={type:'global'}"><UIcon name="i-lucide-workflow"/>{{t('flow')}}</button>
+     <button class="context-active" @click="drawer='none';clearSelection()"><UIcon name="i-lucide-workflow"/>{{t('flow')}}</button>
      <button @click="showComponents"><UIcon name="i-lucide-blocks"/>{{t('catalog')}}</button>
      <button @click="selectGlobal"><UIcon name="i-lucide-settings-2"/>{{t('projectSettings')}}</button>
     </section>
@@ -288,11 +334,18 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
     <div><span>{{t('backlog')}}</span><strong>{{fmt(live.backlog)}}</strong></div>
    </div>
    <div v-if="canSimulate||hasRun" class="playback-bar"><span class="clock-value"><UIcon name="i-lucide-timer"/> {{t('simulationTime')}} <b>{{fmt(simState.clock)}} s</b></span><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-step-forward" :aria-label="t('stepTick')" :title="t('stepTick')" @click="step"/><label class="speed-control">{{t('speed')}} <select v-model.number="speed" :aria-label="t('speed')"><option :value=".5">0.5×</option><option :value="1">1×</option><option :value="2">2×</option><option :value="4">4×</option></select></label><span class="playback-spacer"/><button v-if="live.activeFaults.length" class="active-fault-chip" @click="openTrace"><UIcon name="i-lucide-alert-triangle"/> {{live.activeFaults.length}} {{t('faultsNow')}}</button><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-shield-alert" @click="openResilience('faults')">{{t('faultSchedule')}} <span v-if="model.faults?.length">({{model.faults.length}})</span></UButton></div>
-   <div class="canvas" @dragover.prevent @drop.prevent="drop">
-    <VueFlow id="studio" v-model:nodes="model.nodes" v-model:edges="model.edges" :node-types="nodeTypes" :edge-types="edgeTypes" :min-zoom=".15" :max-zoom="2.5" :default-edge-options="{type:'traffic'}" :delete-key-code="null" fit-view-on-init @connect="connect" @node-click="selectNode" @edge-click="selectEdge" @pane-click="selected={type:'global'}">
+   <div ref="canvasRef" class="canvas" :class="['tool-'+canvasTool]" tabindex="0" :aria-label="t('flow')" @pointerdown.capture="canvasPointer" @keydown="canvasKeyboard" @contextmenu.prevent @dragover.prevent @drop.prevent="drop">
+    <VueFlow id="studio" v-model:nodes="model.nodes" v-model:edges="model.edges" :node-types="nodeTypes" :edge-types="edgeTypes" :min-zoom=".15" :max-zoom="2.5" :default-edge-options="{type:'traffic'}" :delete-key-code="null" :selection-key-code="canvasTool==='select'" :selection-mode="SelectionMode.Full" :pan-on-drag="canvasTool==='pan'?true:[1,2]" :nodes-draggable="canvasTool==='select'" :nodes-connectable="canvasTool==='select'" :elements-selectable="canvasTool==='select'" :pan-activation-key-code="null" fit-view-on-init @connect="connect" @node-click="selectNode" @edge-click="selectEdge" @selection-end="syncGraphInspector" @pane-click="selected={type:'global'}">
      <Background :gap="22" :size="1" pattern-color="var(--grid-dot)"/>
      <Controls :show-interactive="false" position="bottom-left"/>
     </VueFlow>
+    <div class="canvas-tools" role="toolbar" :aria-label="t('canvasTools')">
+     <button :class="{active:canvasTool==='select'}" :aria-pressed="canvasTool==='select'" :aria-label="t('selectTool')" :title="t('selectToolHint')" @click="setCanvasTool('select')"><UIcon name="i-lucide-mouse-pointer-2"/></button>
+     <button :class="{active:canvasTool==='pan'}" :aria-pressed="canvasTool==='pan'" :aria-label="t('panTool')" :title="t('panToolHint')" @click="setCanvasTool('pan')"><UIcon name="i-lucide-hand"/></button>
+     <span class="canvas-tool-divider"/>
+     <button :disabled="canvasTool!=='select'||!model.nodes.length" :aria-label="t('selectAllGraph')" :title="t('selectAllHint')" @click="selectAllGraph();focusCanvas()"><UIcon name="i-lucide-scan"/></button>
+     <button :disabled="canvasTool!=='select'||(!selectionCount&&!node&&!edge)" :aria-label="t('deleteSelection')" :title="t('deleteSelectionHint')" @click="remove(true)"><UIcon name="i-lucide-trash-2"/></button>
+    </div>
     <div v-if="!model.nodes.length" class="empty-canvas"><span><UIcon name="i-lucide-workflow"/></span><h2>{{t('guideEmptyTitle')}}</h2><p>{{t('guideEmptyHint')}}</p><UButton icon="i-lucide-plus" @click="add('source')">{{t('guideSourceAction')}}</UButton></div>
     <div v-if="localIssue&&!issue" class="canvas-error" role="alert">{{localIssue}}</div>
     <div v-if="issue" class="canvas-error" role="alert"><UIcon name="i-lucide-alert-triangle"/>{{issue}}</div>
@@ -307,10 +360,11 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
    <footer class="bottom-bar"><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-maximize" @click="fitView({padding:.18})">{{t('fit')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" @click="reset">{{t('reset')}}</UButton><span class="bottom-spacer"/><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-download" @click="download">{{t('export')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-upload" @click="file?.click()">{{t('import')}}</UButton><input ref="file" type="file" accept=".json,application/json" hidden @change="upload"/></footer>
   </main>
   <aside class="inspector" :class="{'mobile-open':drawer==='inspector'}">
-   <div class="panel-heading"><div><span class="eyebrow">{{t('inspector')}}</span><h2>{{node?node.data.label:edge?t('edge'):selected.type==='trace'?t('observability'):t('global')}}</h2></div><UButton class="mobile-only" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('close')" @click="drawer='none'"/></div>
+   <div class="panel-heading"><div><span class="eyebrow">{{t('inspector')}}</span><h2>{{multipleSelection?t('multipleSelection'):node?node.data.label:edge?t('edge'):selected.type==='trace'?t('observability'):t('global')}}</h2></div><UButton class="mobile-only" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('close')" @click="drawer='none'"/></div>
    <div class="tab-bar"><button :class="{active:selected.type==='global'}" @click="selectGlobal">{{t('global')}}</button><button :disabled="!node" :class="{active:!!node}">{{t('node')}}</button><button :disabled="!edge" :class="{active:!!edge}">{{t('edge')}}</button><button :class="{active:selected.type==='trace'}" @click="openTrace">{{t('flowTrace')}}</button></div>
    <div ref="inspectorBody" class="inspector-body">
-    <TraceInspector v-if="selected.type==='trace'" :model="model" :live="live" v-model:trace-id="traceId" v-model:impact-target="impactTarget" @inspect="inspectTarget"/>
+    <div v-if="multipleSelection" class="selection-summary"><strong>{{graphSelection.nodes.length}} {{t('componentCount')}} · {{graphSelection.edges.length}} {{t('selectedConnections')}}</strong><p>{{t('multipleSelectionHint')}}</p><UButton block color="error" variant="outline" icon="i-lucide-trash-2" @click="remove(true)">{{t('deleteSelection')}}</UButton><UButton block color="neutral" variant="ghost" @click="clearSelection">{{t('clearSelection')}}</UButton></div>
+    <TraceInspector v-else-if="selected.type==='trace'" :model="model" :live="live" v-model:trace-id="traceId" v-model:impact-target="impactTarget" @inspect="inspectTarget"/>
     <template v-else-if="node">
      <div class="selected-icon" :style="{'--node-accent':selectedCatalog?.color}"><span class="catalog-icon"><UIcon :name="selectedCatalog?.icon"/></span><div><strong>{{node.data.label}}</strong><small>{{node.data.technology}}</small></div></div>
      <div class="component-help"><strong><UIcon name="i-lucide-info"/> {{t('guideComponentTitle')}}</strong><p>{{t(componentHelp[node.data.kind])}}</p><UButton v-if="node.data.kind==='source'" size="sm" color="neutral" variant="outline" block @click="selectGlobal">{{t('configureSourceLoad')}}</UButton></div>
@@ -344,7 +398,7 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
       <p v-if="node.data.config.calibration" class="hint">{{t('calibrationOrigin')}}: {{node.data.config.calibration.sample.label}} · {{node.data.config.calibration.sample.rps}} RPS</p><p class="hint">{{t('limitHint')}}</p>
      </section>
      <UButton color="neutral" variant="outline" block size="sm" icon="i-lucide-shield-alert" @click="openResilience('faults')">{{t('faultSchedule')}}</UButton>
-     <UButton block color="error" variant="outline" icon="i-lucide-trash-2" @click="remove">{{t('remove')}}</UButton>
+     <UButton block color="error" variant="outline" icon="i-lucide-trash-2" @click="remove()">{{t('remove')}}</UButton>
     </template>
     <template v-else-if="edge">
      <section class="field-section"><h3>{{model.nodes.find(n=>n.id===edge?.source)?.data.label}} → {{model.nodes.find(n=>n.id===edge?.target)?.data.label}}</h3><p class="hint">{{t('guideConnectionExplain')}}</p><div v-if="hasRun" class="stats-card"><span>{{t('processed')}}</span><strong class="big">{{fmt(live.edge[edge.id]??0)}} RPS</strong></div>
@@ -357,7 +411,7 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
       <div v-if="Object.keys(live.edgeClasses[edge.id]??{}).length" class="edge-class-list"><h3>{{t('trafficClasses')}}</h3><div v-for="(rate,id) in live.edgeClasses[edge.id]" :key="id" class="stat-line"><span><i class="class-dot" :style="{background:trafficColor(String(id))}"/> {{model.workload.endpoints.find(ep=>ep.id===id)?.path??id}}</span><strong>{{fmt(rate)}} RPS</strong></div></div>
       <NumberField v-model="edge.data.weight" :label="t('weight')" :min=".01" :max="10000" :step=".1"/><NumberField v-model="edge.data.networkMs" :label="t('networkMs')" :max="600000" :step=".1"/>
       <label v-if="canRoute" class="field">{{t('route')}}<select :value="edge.data.route" @change="setRoute(edge,($event.target as HTMLSelectElement).value as Route)"><option value="all">{{t('all')}}</option><option value="hit">{{t('hit')}}</option><option value="miss">{{t('miss')}}</option></select></label><p class="hint">{{t('edgeHint')}}</p>
-     </section><UButton color="error" variant="outline" block icon="i-lucide-trash-2" @click="remove">{{t('remove')}}</UButton>
+     </section><UButton color="error" variant="outline" block icon="i-lucide-trash-2" @click="remove()">{{t('remove')}}</UButton>
     </template>
     <template v-else>
      <section class="field-section"><h3>{{t('project')}}</h3><label class="field">{{t('title')}}<input v-model.trim="model.title" maxlength="120"/></label></section>
