@@ -1,0 +1,33 @@
+name: archforge
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: archforge
+      POSTGRES_USER: archforge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python3 scripts/init-env.py}
+    volumes:
+      - archforge_db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U archforge -d archforge"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+  api:
+    build: ./src/api
+    environment:
+      ConnectionStrings__Database: "Host=db;Port=5432;Database=archforge;Username=archforge;Password=${POSTGRES_PASSWORD:?Run python3 scripts/init-env.py}"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+  frontend:
+    build: ./src/frontend
+    ports:
+      - "127.0.0.1:${ARCHFORGE_PORT:-8190}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+volumes:
+  archforge_db:

@@ -1,0 +1,24 @@
+<script setup lang="ts">
+import {computed,inject} from 'vue'
+import {Handle, Position, type NodeProps} from '@vue-flow/core'
+import type {FlowNode} from '../domain/model'
+import {entry} from '../domain/model'
+import {liveKey,translationKey} from './context'
+const props=defineProps<NodeProps<FlowNode['data']>>()
+const live=inject(liveKey)!,t=inject(translationKey)!
+const cat=computed(()=>entry(props.data.kind)),m=computed(()=>live.value.node[props.id])
+const n=(v:number)=>Number.isFinite(v)?Math.round(v).toLocaleString():'∞'
+</script>
+<template>
+  <div class="component-node" :class="[m?.health??'idle',{selected}]" :style="{'--node-accent':cat.color}">
+    <Handle v-if="data.kind!=='source'" type="target" :position="Position.Left"/>
+    <div class="node-head">
+      <div class="node-icon"><UIcon :name="cat.icon"/></div><div class="node-text"><strong>{{data.label}}</strong><small>{{data.technology}}</small></div>
+      <span class="status-dot" :title="t(m?.health??'idle')"/>
+    </div>
+    <div class="node-rate"><span>{{t('incoming')}}</span><strong>{{n(m?.incoming??0)}} <small>RPS</small></strong></div>
+    <div v-if="!['source','sink'].includes(data.kind)" class="node-usage"><div><span>CPU</span><span>{{n(m?.cpu??0)}}%</span></div><div class="meter"><i :style="{width:Math.min(100,m?.cpu??0)+'%'}"/></div></div>
+    <div v-else class="node-usage"><span>{{t('processed')}} · {{n(m?.processed??0)}} RPS</span></div>
+    <Handle v-if="data.kind!=='sink'" type="source" :position="Position.Right"/>
+  </div>
+</template>

@@ -1,0 +1,3 @@
+# ArchForge — reglas de trabajo
+Leer README.md, openspec/WORKFLOW.md y el change aplicable antes de implementar. OpenSpec obligatorio, documentación ES, UI ES/EN con paridad. Roles PO/LT/ARQ/SEC/FE/BE/DBA/OPS/UX/LOC/QA/CQ/PERF/FINOPS/DOC son responsabilidades de revisión, no agentes delegados. SEC antes y después de cambios; CQ/QA/LT antes de integración. No publicar secretos, datos reales ni código privado de otros repositorios.
+CI solo para PR a main; develop no dispara runners. PR y revisión antes de main; no merge automático. No afirmar pruebas no ejecutadas. Comparar modelos con benchmarks antes de usarlos para dimensionamiento real.

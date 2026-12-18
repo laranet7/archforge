@@ -1,0 +1,82 @@
+export const kinds = ['source','gateway','api','cache','database','queue','worker','cdn','storage','sink'] as const
+export type Kind = typeof kinds[number]
+export interface Resources { cores: number; memoryMb: number; os: string }
+export interface Endpoint { id: string; method: string; path: string; weight: number; calls: number; complexity: number }
+export interface Workload { users: number; interactions: number; endpoints: Endpoint[] }
+export interface Config {
+  inherit: boolean; resources: Resources; cpuMs: number; serviceMs: number; baseMb: number;
+  requestMb: number; limitRps: number; hitRate: number; queueLimit: number; enabled: boolean;
+}
+export interface FlowNode { id: string; type: 'component'; position: { x: number; y: number }; data: { kind: Kind; label: string; technology: string; config: Config } }
+export type Route = 'all'|'hit'|'miss'
+export interface FlowEdge { id: string; type: 'traffic'; source: string; target: string; data: { weight: number; route: Route; networkMs: number } }
+export interface Model { version: 1; title: string; resources: Resources; workload: Workload; nodes: FlowNode[]; edges: FlowEdge[] }
+export interface Entry { kind: Kind; label: string; technology: string; icon: string; color: string; cpu: number; service: number; base: number; limit: number }
+export const catalog: Entry[] = [
+ {kind:'source',label:'Traffic',technology:'HTTP clients',icon:'i-lucide-users',color:'#8b8dfa',cpu:0,service:0,base:0,limit:0},
+ {kind:'gateway',label:'Load balancer',technology:'Nginx',icon:'i-lucide-network',color:'#a78bfa',cpu:.15,service:1,base:64,limit:0},
+ {kind:'api',label:'Backend API',technology:'.NET / ASP.NET Core',icon:'i-lucide-server',color:'#60a5fa',cpu:4,service:20,base:256,limit:0},
+ {kind:'cache',label:'Cache',technology:'Redis',icon:'i-lucide-zap',color:'#fb923c',cpu:.25,service:1,base:128,limit:0},
+ {kind:'database',label:'Database',technology:'PostgreSQL',icon:'i-lucide-database',color:'#34d399',cpu:7,service:15,base:512,limit:0},
+ {kind:'queue',label:'Message queue',technology:'RabbitMQ',icon:'i-lucide-list-ordered',color:'#f5b942',cpu:.4,service:2,base:256,limit:800},
+ {kind:'worker',label:'Background worker',technology:'.NET Worker',icon:'i-lucide-cpu',color:'#38bdf8',cpu:12,service:80,base:256,limit:0},
+ {kind:'cdn',label:'CDN',technology:'Edge cache',icon:'i-lucide-globe',color:'#2dd4bf',cpu:.15,service:2,base:32,limit:0},
+ {kind:'storage',label:'Object storage',technology:'S3 compatible',icon:'i-lucide-hard-drive',color:'#c084fc',cpu:3,service:50,base:128,limit:0},
+ {kind:'sink',label:'Response',technology:'Terminal',icon:'i-lucide-check-circle',color:'#a3a3a3',cpu:0,service:0,base:0,limit:0}
+]
+export const uid = ():string => globalThis.crypto.randomUUID()
+export const entry = (kind:Kind) => catalog.find(e => e.kind === kind)!
+export const defaults = (kind:Kind):Config => { const e=entry(kind); return {inherit:true,resources:{cores:4,memoryMb:8192,os:'Linux'},cpuMs:e.cpu,serviceMs:e.service,baseMb:e.base,requestMb:.5,limitRps:e.limit,hitRate:80,queueLimit:10000,enabled:true} }
+export const makeNode = (kind:Kind,x:number,y:number,id:string=uid()):FlowNode => {const e=entry(kind);return {id,type:'component',position:{x,y},data:{kind,label:e.label,technology:e.technology,config:defaults(kind)}}}
+export const makeEdge = (source:string,target:string,id:string=uid()):FlowEdge => ({id,type:'traffic',source,target,data:{weight:1,route:'all',networkMs:1}})
+export const initial = ():Model => ({
+ version:1,title:'Web application',resources:{cores:4,memoryMb:8192,os:'Linux'},workload:{users:300,interactions:2,endpoints:[{id:'ep1',method:'GET',path:'/api/products',weight:80,calls:1,complexity:1},{id:'ep2',method:'POST',path:'/api/orders',weight:20,calls:1,complexity:2}]},
+ nodes:[makeNode('source',0,140,'traffic'),makeNode('gateway',245,140,'lb'),makeNode('api',490,0,'api1'),makeNode('api',490,280,'api2'),makeNode('database',735,140,'db')],
+ edges:[makeEdge('traffic','lb','e1'),makeEdge('lb','api1','e2'),makeEdge('lb','api2','e3'),makeEdge('api1','db','e4'),makeEdge('api2','db','e5')]
+})
+const number = (v:unknown,min:number,max:number) => typeof v==='number' && Number.isFinite(v) && v>=min && v<=max
+const str = (v:unknown,max=120) => typeof v==='string' && v.length>0 && v.length<=max
+const resources = (r:any) => !!r && number(r.cores,1,256) && number(r.memoryMb,128,1048576) && str(r.os,50)
+export function validate(m:unknown): string[] {
+ const x=m as Model
+ if(!x || x.version!==1 || !str(x.title) || !resources(x.resources) || !Array.isArray(x.nodes) || !Array.isArray(x.edges) || !x.workload || !Array.isArray(x.workload.endpoints)) return ['invalidDocument']
+ if(x.nodes.length>100 || x.edges.length>300 || x.workload.endpoints.length>100) return ['documentLimit']
+ if(!number(x.workload.users,0,10000000)||!number(x.workload.interactions,0,1000)||!x.workload.endpoints.length) return ['invalidWorkload']
+ const endpoints=new Set<string>()
+ for(const e of x.workload.endpoints) {
+  if(!e||!str(e.id)||endpoints.has(e.id)||!str(e.method,10)||!str(e.path,200)||!number(e.weight,0,10000)||!number(e.calls,1,1000)||!number(e.complexity,.01,1000)) return ['invalidEndpoint']
+  endpoints.add(e.id)
+ }
+ if(!x.workload.endpoints.some(e=>e.weight>0)) return ['invalidEndpoint']
+ const ids=new Set<string>()
+ for(const n of x.nodes){
+  if(!n||!str(n.id)||ids.has(n.id)||n.type!=='component'||!n.data||!kinds.includes(n.data.kind)||!str(n.data.label)||!str(n.data.technology)||!n.position||!number(n.position.x,-100000,100000)||!number(n.position.y,-100000,100000)) return ['invalidNode']
+  const c=n.data.config
+  if(!c||typeof c.inherit!=='boolean'||typeof c.enabled!=='boolean'||!resources(c.resources)||!number(c.cpuMs,0,60000)||!number(c.serviceMs,0,600000)||!number(c.baseMb,0,1048576)||!number(c.requestMb,0,1048576)||!number(c.limitRps,0,1000000000)||!number(c.hitRate,0,100)||!number(c.queueLimit,0,1000000000)) return ['invalidConfig']
+  ids.add(n.id)
+ }
+ const links=new Set<string>(),pairs=new Set<string>(), byId=new Map(x.nodes.map(n=>[n.id,n]))
+ for(const e of x.edges){
+  if(!e||!str(e.id)||links.has(e.id)||e.type!=='traffic'||!ids.has(e.source)||!ids.has(e.target)||e.source===e.target||!e.data||!number(e.data.weight,.01,10000)||!number(e.data.networkMs,0,600000)||!['all','hit','miss'].includes(e.data.route))return ['invalidEdge']
+  const pair=e.source+'\0'+e.target+'\0'+e.data.route
+  if(pairs.has(pair)||byId.get(e.target)?.data.kind==='source'||byId.get(e.source)?.data.kind==='sink')return ['invalidEdge']
+  if(e.data.route!=='all'&&!['cache','cdn'].includes(byId.get(e.source)!.data.kind))return ['invalidEdge']
+  links.add(e.id);pairs.add(pair)
+ }
+ if(x.nodes.filter(n=>n.data.kind==='source').length!==1) return ['oneSource']
+ if(!topological(x))return ['cycle']
+ return []
+}
+export function topological(m:Model): FlowNode[]|null {
+ const degree=new Map(m.nodes.map(n=>[n.id,0])),out=new Map<string,string[]>()
+ for(const e of m.edges){degree.set(e.target,(degree.get(e.target)??0)+1);out.set(e.source,[...(out.get(e.source)??[]),e.target])}
+ const ready=m.nodes.filter(n=>degree.get(n.id)===0), order:FlowNode[]=[]
+ for(let i=0;i<ready.length;i++){const n=ready[i]!;order.push(n);for(const id of out.get(n.id)??[]){const d=degree.get(id)!-1;degree.set(id,d);if(d===0)ready.push(m.nodes.find(n=>n.id===id)!)}}
+ return order.length===m.nodes.length?order:null
+}
+export function ingest(raw: unknown):Model {
+ const issues=validate(raw); if(issues.length)throw new Error(issues[0])
+ const x=raw as Model
+ // Pick known fields rather than keeping untrusted VueFlow options (e.g. CSS, HTML, handlers).
+ return {version:1,title:x.title,resources:{cores:x.resources.cores,memoryMb:x.resources.memoryMb,os:x.resources.os},workload:{users:x.workload.users,interactions:x.workload.interactions,endpoints:x.workload.endpoints.map(e=>({id:e.id,method:e.method,path:e.path,weight:e.weight,calls:e.calls,complexity:e.complexity}))},nodes:x.nodes.map(n=>({id:n.id,type:'component',position:{x:n.position.x,y:n.position.y},data:{kind:n.data.kind,label:n.data.label,technology:n.data.technology,config:{inherit:n.data.config.inherit,enabled:n.data.config.enabled,resources:{cores:n.data.config.resources.cores,memoryMb:n.data.config.resources.memoryMb,os:n.data.config.resources.os},cpuMs:n.data.config.cpuMs,serviceMs:n.data.config.serviceMs,baseMb:n.data.config.baseMb,requestMb:n.data.config.requestMb,limitRps:n.data.config.limitRps,hitRate:n.data.config.hitRate,queueLimit:n.data.config.queueLimit}}})),edges:x.edges.map(e=>({id:e.id,type:'traffic',source:e.source,target:e.target,data:{weight:e.data.weight,route:e.data.route,networkMs:e.data.networkMs}}))}
+}

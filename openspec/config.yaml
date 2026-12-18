@@ -1,0 +1,22 @@
+schema: spec-driven
+context: |
+  ArchForge: diseñador de arquitecturas y simulador de capacidad local, independiente de Personal Platform.
+  Vue 3, Vite, Nuxt UI 4, Vue Flow, TypeScript, .NET 10, PostgreSQL 18, Docker Compose.
+  Monolito modular, motor determinista con modelos declarados, sin IA necesaria para la fase inicial.
+  Las capacidades son hipótesis configurables, no garantías de rendimiento. UI ES/EN, documentación española.
+  SEC obligatorio, CQ para código, QA y LT antes del cierre; aprobación humana del alcance antes de aplicar.
+rules:
+  proposal:
+    - "Declarar Localization Required: Yes/No y alcance."
+  specs:
+    - "Usar MUST/SHALL, Requirement, Scenario y WHEN/THEN."
+  security:
+    - "Security Required: Yes siempre; revisión previa y posterior."
+  database:
+    - "Declarar DBA Required: Yes/No."
+  devops:
+    - "Declarar DevOps Required: Yes/No."
+  specialists:
+    - "Declarar UX, FinOps, Accounting, Performance, Documentation y Code Quality Required: Yes/No."
+  tasks:
+    - "Etiquetar rol y evidencia; no marcar tareas no verificadas."
