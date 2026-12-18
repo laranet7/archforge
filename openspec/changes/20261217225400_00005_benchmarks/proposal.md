@@ -1,0 +1,2 @@
+# 00005 — Benchmarks y pruebas de carga
+Importar mediciones de componentes (CSV acotado y verificable), calibrar explícitamente costo CPU, memoria y tiempo de servicio con hipótesis documentadas; conservar origen y muestra. Barrido de carga teórico y comparación con reportes de medición real. Runner CLI local de GET con límites de duración, tasa, concurrencia, sin credenciales ni red externa; nunca invocar desde la interfaz.

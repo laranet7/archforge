@@ -21,6 +21,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: python3 ../../scripts/test-load-test.py
   api:
     runs-on: ubuntu-latest
     steps:
@@ -29,4 +30,16 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build src/api/ArchForge.Api.csproj --configuration Release
-      - run: POSTGRES_PASSWORD=ci-validation-only docker compose config --quiet
+      - run: POSTGRES_PASSWORD=ci-validation-only ARCHFORGE_ADMIN_PASSWORD=ci-validation-admin-only docker compose config --quiet
+      - name: Integration smoke on disposable Compose
+        env:
+          POSTGRES_PASSWORD: ci-validation-only
+          ARCHFORGE_ADMIN_PASSWORD: ci-validation-admin-only
+        run: |
+          docker compose up --build -d
+          trap 'docker compose down -v' EXIT
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:8190/api/health; then break; fi
+            sleep 2
+          done
+          python3 scripts/smoke-auth.py --confirm-disposable-db

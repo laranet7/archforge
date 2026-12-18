@@ -15,7 +15,7 @@ Editor Vue Flow con catálogo (clientes, Nginx, APIs, Redis, PostgreSQL, RabbitM
     npm ci
     npm run dev
 
-Abrir http://127.0.0.1:5173. El editor funciona sin API; persistencia local en el navegador.
+Abrir http://127.0.0.1:5173. Vite en desarrollo permite funcionar sin API con persistencia local en el navegador. En modo conectado se requiere una cuenta y se guarda por propietario al pulsar Guardar.
 
 ## Docker Compose
 Desde la raíz:
@@ -23,7 +23,13 @@ Desde la raíz:
     python3 scripts/init-env.py
     docker compose up --build -d
 
-Abrir http://127.0.0.1:8190. API y PostgreSQL quedan internos. Solo despliegue local: esta versión no incluye autenticación, autorización multiusuario ni TLS. No exponer el puerto a Internet. No borrar volumen ni regenerar credenciales de instalaciones existentes. docker compose down detiene los contenedores sin borrar el volumen.
+Abrir http://127.0.0.1:8190. Usuario inicial: `admin`; contraseña bootstrap generada en `.env` (`ARCHFORGE_ADMIN_PASSWORD`). No compartir ni commitear ese archivo. Cambiar contraseña desde Cuenta tras el primer ingreso. API y PostgreSQL quedan internos; la aplicación incluye cuentas locales, pero Compose usa HTTP loopback, sin TLS. No exponer a Internet.
+Si ya tienes una instalación previa y falta la variable de administrador, ejecuta desde la raíz:
+
+    python3 scripts/init-env.py --add-admin
+    docker compose up --build -d
+
+Esto añade la contraseña bootstrap sin sobrescribir la contraseña de PostgreSQL ni borrar volúmenes. No es un mecanismo de reset: una cuenta existente mantiene su contraseña. `docker compose down` detiene contenedores sin borrar volumen. Nunca usar `down -v` con datos reales.
 En Windows: py scripts/init-env.py.
 
 ## Qué significa la simulación
@@ -42,14 +48,37 @@ Desde raíz, con SDK y Docker instalados:
 
     dotnet build src/api/ArchForge.Api.csproj
     docker compose config
+    python3 scripts/test-load-test.py
 
 Roadmap: openspec/changes/INDEX.md.
 
 ## 00002 — Proyectos, escenarios y versiones
-Desde el nombre del proyecto o la barra lateral, abre el espacio de trabajo. Crea proyectos y escenarios desde el ejemplo o una copia del escenario activo; renombra, guarda versiones inmutables y restaura una copia. Compara dos escenarios/versiones durante 1–60 segundos simulados, pudiendo usar la misma carga de A en B. Tasas medias, latencia media, pico de cola, conexiones activas aproximadas y totales HTTP, gráfica sincronizada de RPS. El cálculo se ejecuta en un Web Worker. El workspace se guarda automáticamente en el navegador (el grafo legado se conserva) y puede importarse/exportarse completo. Con Compose, guardar/cargar espacio utiliza /api/workspace y una fila JSONB independiente; si no hay fila, recuperar el documento anterior por /api/architecture. Límite de espacio compacto 1.8 MB, 12 proyectos, 12 escenarios/proyecto, 20 versiones/escenario. Local únicamente: no hay autenticación ni sincronización multiusuario.
+Desde el nombre del proyecto o la barra lateral, abre el espacio de trabajo. Crea proyectos y escenarios desde el ejemplo o una copia del escenario activo; renombra, guarda versiones inmutables y restaura una copia. Compara dos escenarios/versiones durante 1–60 segundos simulados, pudiendo usar la misma carga de A en B. Tasas medias, latencia media, pico de cola, conexiones activas aproximadas y totales HTTP, gráfica sincronizada de RPS. El cálculo se ejecuta en un Web Worker. El workspace se guarda automáticamente en el navegador (el grafo legado se conserva) y puede importarse/exportarse completo. Con Compose, guardar/cargar espacio utiliza /api/workspace y una fila JSONB por cuenta desde 00006; el administrador puede recuperar explícitamente los documentos legados desde Cargar del servidor si no existe uno propio. Límite de espacio compacto 1.8 MB, 12 proyectos, 12 escenarios/proyecto, 20 versiones/escenario. Modo desarrollo local: datos del navegador. Desde 00006, Compose requiere autenticación y no almacena espacios de cuentas en localStorage. No hay colaboración simultánea ni compartición de proyectos entre cuentas.
 
 ## 00003 — Routing y comportamiento avanzado
 - El Load Balancer (tipo histórico gateway) es distinto de API Gateway. Estrategias RR (distribución igual agregada), weighted RR y Least Connections. Los health checks son estados manuales, no sondas reales. Cohortes acotadas retienen operaciones activas hasta su duración; Least Connections asigna por sublotes, no petición individual.
 - API Gateway enruta según método y ruta exacta o comodín; fallback solo sin coincidencia. Autenticación sintética por porcentaje de credenciales válidas, rate limiting global o por cliente lógico por intervalo. Nodo Rate Limiter independiente. Los estados 401/404/429 son rechazos y 503 es capacidad/fallo; los completados se contabilizan como 200.
 - Cada endpoint tiene cliente lógico, peso, llamadas/interacción, complejidad CPU, factor de duración en API/worker y validez de credencial. El canvas colorea muestras de tráfico por clase, muestra código de rechazo, RPS y conexiones activas estimadas. El inspector y las series de comparación muestran métricas explícitas del modelo; no hay P95/P99 artificiales.
 - En el inspector global, "Ejemplo API Gateway" instala (previa confirmación) un ejemplo con dos rutas. Las conexiones salientes de API Gateway se editan con método, ruta y fallback. Los recursos continúan siendo independientes por nodo; solo un origen físico, múltiples clientes lógicos y grafo acíclico. No hay URLs invocadas, tokens reales, pruebas de carga ni cambios de infraestructura. Modificar la configuración reinicia el estado/historial de la ejecución.
+
+## 00004 — Recomendaciones y catálogo extensible
+En el inspector o barra lateral abre **Recomendaciones**. El laboratorio compara alternativas individuales con una base de 10 segundos y mismo workload. Explica CPU, RAM, límites técnicos, réplicas detrás de balanceadores y caché de lecturas (hipótesis del 50% de hits, sólo GET). Los rechazos de autenticación, ruta o cuota solicitan revisión manual: nunca se desactivan políticas automáticamente. Se evalúan como máximo seis alternativas; otras recomendaciones quedan para revisión manual. El resultado muestra las diferencias de recursos, RPS, errores, latencia y costo estimado. Crear escenario alternativo conserva la arquitectura original, y puedes compararla desde el comparador A/B.
+En **Mis componentes**, guarda un nodo configurado como plantilla (máximo 20 por arquitectura). Aparece también en el catálogo y puede insertarse o arrastrarse; no comparte estado ni conexiones. El tipo de tecnología debe existir en el motor, sin JavaScript de terceros.
+
+## 00005 — Benchmarks y pruebas de carga
+- **Benchmarks → Calibración** importa CSV con el encabezado fijo `label,rps,cpu_pct,cores,mean_ms,base_mb,memory_mb` (hasta 200 filas). Descarga la plantilla de ejemplo; reemplaza sus valores por mediciones reales aisladas y estables. No CSV con comas dentro de etiquetas. Al aplicar se conserva muestra, fecha y parámetros derivados en el nodo y versiones. CPU ms = cores × CPU% × 10 / RPS. Memoria/operación = (memoria observada - memoria base)/(RPS × media de servicio en segundos). Sólo válido con mezcla de trabajo normalizada a 1; no uses latencia extremo a extremo como tiempo de servicio del componente.
+- **Barrido** simula 0,5×, 1×, 2×, 4×, 8× usuarios, por 1–30 s cada nivel, diferenciando completadas, fallos, cola y latencia del modelo. No emite solicitudes reales.
+- **Runner real local** usa Python estándar, únicamente HTTP GET a IP loopback literal y sin redirecciones/credenciales/proxy. Exige autorización, límite de 100 RPS, 30 s de emisión y 20 solicitudes simultáneas. Mide tiempo hasta cabeceras, no descarga del cuerpo. La tasa real puede ser menor si se alcanza la concurrencia; la duración incluye el drenaje y los timeouts. Ejemplo exclusivamente contra un endpoint propio autorizado (ajusta puerto/ruta):
+
+      python3 scripts/load-test.py --url http://127.0.0.1:8190/api/health --rps 10 --seconds 5 --concurrency 4 --confirm-authorized
+
+  Importa `archforge-load-report.json` en Benchmarks. Se muestran conteos, RPS observadas y media/p95 de cabeceras de operaciones 2xx (sin valores inventados si no hay éxito). La comparación con el modelo sólo es referencial: valida alcance, tasa, mezcla y hardware. El reporte no graba datos automáticamente ni calibra nodos.
+
+## 00006 — Cuentas, costos e infraestructura
+- **Cuenta**: el administrador inicial crea miembros (máximo 200 cuentas), deshabilita/habilita miembros y revoca sus sesiones al deshabilitarlos. Cada usuario tiene espacio independiente; ningún ID de propietario se acepta desde el cliente. Cambio de contraseña revoca otras sesiones. No registro público ni recuperación automática de contraseña.
+- Contraseñas hasheadas por PasswordHasher de ASP.NET Identity. Sesión opaca de duración máxima 12 h; cookie HttpOnly, SameSite Strict y Secure configurable para HTTPS. Peticiones mutadoras exigen cabecera propia; sin CORS; límite de intentos de autenticación. No desplegar públicamente sin TLS, auditoría y controles de producción. El backend aplica validación estructural y límites de almacenamiento; el editor valida dominio y topología completa. No guardar credenciales de sistemas simulados en etiquetas ni documentos.
+- En modo conectado, el editor mantiene la arquitectura en memoria y la guarda al pulsar **Guardar** o Guardar espacio en servidor. Guarda antes de cerrar sesión. La sesión no reutiliza datos de modo desarrollo. Sin control de edición concurrente: último guardado gana; usar una sesión de edición por proyecto.
+- **Costos**: tarifas ilustrativas USD/vCPU-h y USD/GiB-h, horas/mes, costo fijo por nodo, transferencia y presupuesto. El modelo incluye recursos aprovisionados aunque el componente figure deshabilitado; no factura servidores compartidos ni precios vigentes de proveedores. Cambia las tarifas por cotizaciones propias.
+- **Exportar plan JSON**: inventario, recursos, topología, políticas de capacidad y supuestos de costo. **Compose borrador**: JSON válido como YAML, servicios con identificadores seguros, imágenes placeholder no válidas y perfiles `review-only`; sin puertos, credenciales, volúmenes ni dependencias de arranque inventadas. Completa y revisa antes de desplegar. ArchForge no aplica infraestructura automáticamente.
+
+Pruebas de integración API (sólo base desechable, nunca un workspace real): el workflow de PR a main arranca Compose y ejecuta `python3 scripts/smoke-auth.py --confirm-disposable-db` con la contraseña de prueba en el entorno. No hay runners por push a develop.

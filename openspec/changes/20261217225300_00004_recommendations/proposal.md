@@ -1,0 +1,2 @@
+# 00004 — Recomendaciones y catálogo extensible
+Aprobado por PO mediante solicitud 00004–00006. Motor de reglas transparentes con causas, evidencias, prioridades y alternativas de topología verificables sobre una copia; comparar mismo workload, sin alterar el diseño original. Catálogo de plantillas personalizadas por arquitectura, reutilizables al copiar escenarios, a partir de componentes existentes. No IA externa, no despliegue automático, no prometer mejoras si el resultado modelado no las demuestra.

@@ -6,7 +6,7 @@ import {Controls} from '@vue-flow/controls'
 import ComponentNode from './components/ComponentNode.vue'
 import TrafficEdge from './components/TrafficEdge.vue'
 import NumberField from './components/NumberField.vue'
-import {readWorkspace,activeProject,activeScenario,deserialize,workspace,MAX_BYTES,type Workspace} from './domain/workspace'
+import {readWorkspace,activeProject,activeScenario,deserialize,workspace,scenario,select,MAX_SCENARIOS,MAX_BYTES,type Workspace} from './domain/workspace'
 import {catalog,initial,gatewayExample,ingest,makeNode,makeEdge,uid,validate,entry,type Model,type Kind,type Route,type FlowEdge} from './domain/model'
 import {simulate,freshState,trafficColor,type Advice,type StatusCode} from './domain/simulation'
 import {es,en,type Key} from './locales/dict'
@@ -14,9 +14,15 @@ import {liveKey,playingKey,translationKey} from './components/context'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
+import {request,type Account} from './domain/auth'
+const props=defineProps<{account?:Account;initialWorkspace?:Workspace}>()
+const emit=defineEmits<{logout:[]}>()
+const PlanningLab=defineAsyncComponent(()=>import('./components/PlanningLab.vue'))
+const AccountDialog=defineAsyncComponent(()=>import('./components/AccountDialog.vue'))
+const lab=ref<'advice'|'benchmarks'|'costs'|'templates'|null>(null),accountOpen=ref(false)
 const WorkspaceManager=defineAsyncComponent(()=>import('./components/WorkspaceManager.vue'))
 const key='archforge.workspace.v2'
-const loaded=readWorkspace(localStorage),workspaceState=ref<Workspace>(loaded.value),recovery=ref(loaded.recovery)
+const loaded=props.account?{value:props.initialWorkspace?deserialize(props.initialWorkspace):workspace(),recovery:false}:readWorkspace(localStorage),workspaceState=ref<Workspace>(loaded.value),recovery=ref(loaded.recovery)
 const model=ref<Model>(ingest(activeScenario(workspaceState.value).model))
 const manager=ref<'projects'|'versions'|'compare'|null>(null)
 const projectName=computed(()=>activeProject(workspaceState.value).name)
@@ -37,6 +43,7 @@ const node=computed(()=>selected.value.type==='node'?model.value.nodes.find(n=>n
 const edge=computed(()=>selected.value.type==='edge'?model.value.edges.find(e=>e.id===selected.value.id):undefined)
 const metrics=computed(()=>node.value?live.value.node[node.value.id]:undefined)
 const selectedCatalog=computed(()=>node.value?entry(node.value.data.kind):undefined)
+const filteredTemplates=computed(()=>(model.value.templates??[]).filter(c=>[c.name,c.technology].join(' ').toLowerCase().includes(query.value.toLowerCase())))
 const filtered=computed(()=>catalog.filter(c=>[t(c.kind),c.technology].join(' ').toLowerCase().includes(query.value.toLowerCase())))
 const {screenToFlowCoordinate,fitView}=useVueFlow({id:'studio'})
 function fitAfterLoad(){void nextTick(()=>{requestAnimationFrame(()=>{requestAnimationFrame(()=>fitView({padding:.16}))});setTimeout(()=>fitView({padding:.16}),150)})}
@@ -60,17 +67,20 @@ function syncWorkspace():Workspace{
  const clean=ingest(model.value),next=deserialize(workspaceState.value);activeScenario(next).model=clean;return deserialize(next)
 }
 function saveLocal(show=false){
+ if(props.account){if(show)void server('PUT');return}
  try{
   if(recovery.value){if(!show)return;if(!window.confirm(t('confirmRecovery')))return}
   const next=syncWorkspace();localStorage.setItem(key,JSON.stringify(next));workspaceState.value=next;recovery.value=false;if(show)toast(t('saved'))
  }catch(error){if(show)toast(t((error instanceof Error&&error.message in es?error.message:'error') as Key))}
 }
+function openLab(tab:'advice'|'benchmarks'|'costs'|'templates'){try{ingest(model.value);stop();lab.value=tab}catch{toast(t('invalidDocument'))}}
+function saveAlternative(candidate:Model,name:string){try{const next=syncWorkspace(),p=activeProject(next);if(p.scenarios.length>=MAX_SCENARIOS)throw Error('workspaceLimit');const created=scenario(name.slice(0,120),candidate);p.scenarios.push(created);select(next,p.id,created.id);const validated=deserialize(next);applyWorkspace(validated,true);lab.value=null;toast(t('trialSaved'))}catch{toast(t('workspaceLimit'))}}
 function openManager(tab:'projects'|'versions'|'compare'){
  try{stop();workspaceState.value=syncWorkspace();manager.value=tab}catch(error){toast(t((error instanceof Error&&error.message in es?error.message:'error') as Key))}
 }
 function applyWorkspace(next:Workspace,reload:boolean){
  try{const clean=deserialize(next);workspaceState.value=clean;if(reload){stop();model.value=ingest(activeScenario(clean).model);selected.value={type:'global'};reset();fitAfterLoad()}
-  if(!recovery.value)localStorage.setItem(key,JSON.stringify(clean))
+  if(!props.account&&!recovery.value)localStorage.setItem(key,JSON.stringify(clean))
  }catch(error){toast(t((error instanceof Error&&error.message in es?error.message:'error') as Key))}
 }
 const simulationSignature=()=>JSON.stringify({resources:model.value.resources,workload:model.value.workload,nodes:model.value.nodes.map(n=>({id:n.id,kind:n.data.kind,config:n.data.config})),edges:model.value.edges.map(e=>({id:e.id,source:e.source,target:e.target,data:e.data}))})
@@ -87,8 +97,10 @@ function add(kind:Kind,position?:{x:number;y:number}){
  const p=position??{x:300+(model.value.nodes.length%3)*50,y:320+(model.value.nodes.length%5)*40}
  const n=makeNode(kind,p.x,p.y);n.data.label=t(kind);model.value.nodes.push(n);selected.value={type:'node',id:n.id};drawer.value='inspector'
 }
+function addTemplate(id:string,position?:{x:number;y:number}){try{const template=ingest(model.value).templates?.find(n=>n.id===id);if(!template||model.value.nodes.length>=100)throw Error();const p=position??{x:Math.min(99500,Math.max(0,...model.value.nodes.map(n=>n.position.x))+245),y:120};const n=makeNode(template.kind,p.x,p.y);n.data={kind:template.kind,label:template.name,technology:template.technology,config:structuredClone(template.config)};model.value.nodes.push(n);selected.value={type:'node',id:n.id};drawer.value='inspector';fitAfterLoad()}catch{toast(t('invalidTemplates'))}}
+function dragTemplate(e:DragEvent,id:string){e.dataTransfer?.setData('application/archforge-template',id);if(e.dataTransfer)e.dataTransfer.effectAllowed='copy'}
 function drag(e:DragEvent,kind:Kind){e.dataTransfer?.setData('application/archforge',kind);if(e.dataTransfer)e.dataTransfer.effectAllowed='copy'}
-function drop(e:DragEvent){const kind=e.dataTransfer?.getData('application/archforge') as Kind;if(catalog.some(c=>c.kind===kind)) add(kind,screenToFlowCoordinate({x:e.clientX,y:e.clientY}))}
+function drop(e:DragEvent){const template=e.dataTransfer?.getData('application/archforge-template');if(template){addTemplate(template,screenToFlowCoordinate({x:e.clientX,y:e.clientY}));return}const kind=e.dataTransfer?.getData('application/archforge') as Kind;if(catalog.some(c=>c.kind===kind)) add(kind,screenToFlowCoordinate({x:e.clientX,y:e.clientY}))}
 function connect(c:Connection){if(!c.source||!c.target)return;const e=makeEdge(c.source,c.target);const candidate={...model.value,edges:[...model.value.edges,e]};const errors=validate(candidate);if(errors.length){toast(t(errors[0] as Key));return}model.value.edges.push(e);selected.value={type:'edge',id:e.id}}
 function remove(){if(node.value){if(node.value.data.kind==='source'){toast(t('noSourceRemoval'));return}const id=node.value.id;model.value.nodes=model.value.nodes.filter(n=>n.id!==id);model.value.edges=model.value.edges.filter(e=>e.source!==id&&e.target!==id);delete simState.value.queues[id]}else if(edge.value)model.value.edges=model.value.edges.filter(e=>e.id!==selected.value.id);selected.value={type:'global'}}
 function addEndpoint(){if(model.value.workload.endpoints.length>=100)return;model.value.workload.endpoints.push({id:uid(),method:'GET',path:'/api/resource',weight:1,calls:1,complexity:1,client:'Web',credentialsPct:100,durationFactor:1})}
@@ -100,18 +112,17 @@ function download(){try{const data=JSON.stringify(ingest(model.value),null,2);co
 async function upload(e:Event){const input=e.target as HTMLInputElement,f=input.files?.[0];try{if(!f)return;if(f.size>2_000_000)throw Error('documentLimit');replace(ingest(JSON.parse(await f.text())));toast(t('loaded'))}catch(err){toast(t((err instanceof Error&&err.message in es?err.message:'invalidDocument') as Key))}finally{input.value=''}}
 async function server(method:'GET'|'PUT'){
  try{
+  if(!props.account){toast(t('noServer'));return}
   const next=method==='PUT'?syncWorkspace():null
-  let res=await fetch('/api/workspace',{method,headers:method==='PUT'?{'Content-Type':'application/json'}:{},body:next?JSON.stringify(next):undefined})
-  if(method==='GET'&&res.status===404){
-   res=await fetch('/api/architecture')
-   if(!res.ok)throw Error()
-   const raw=await res.json(),migrated=deserialize(raw)
-   if(!window.confirm(t('confirmWorkspaceImport')))return
-   applyWorkspace(migrated,true);toast(t('loaded'));return
+  let res=await request('/api/workspace',method,next??undefined)
+  if(method==='GET'&&res.status===404&&props.account.role==='admin'){
+   res=await request('/api/legacy-workspace')
+   if(res.status===404)res=await request('/api/architecture')
   }
+  if(res.status===401){toast(t('sessionExpired'));return}
   if(!res.ok)throw Error()
   if(method==='GET'){const next=deserialize(await res.json());if(!window.confirm(t('confirmWorkspaceImport')))return;applyWorkspace(next,true);toast(t('loaded'))}
-  else toast(t('serverSaved'))
+  else {workspaceState.value=next!;toast(t('serverSaved'))}
  }catch{toast(t('noServer'))}
 }
 function spark(values:number[],ceiling=Math.max(1,...values)){return values.map((v,i)=>`${i/(Math.max(1,values.length-1))*150},${35-v/ceiling*31}`).join(' ')}
@@ -136,7 +147,7 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
 <div class="app-shell">
  <header class="topbar">
   <div class="brand"><span class="brand-mark"><UIcon name="i-lucide-boxes"/></span><strong>ArchForge</strong><span class="brand-divider"/> <span class="muted">{{t('studio')}}</span></div>
-  <button class="top-project" :aria-label="t('workspace')" @click="openManager('projects')"><UIcon name="i-lucide-folder-open"/><span>{{projectName}} / {{scenarioName}}</span><span class="pill"> {{t('local')}}</span></button>
+  <button class="top-project" :aria-label="t('workspace')" @click="openManager('projects')"><UIcon name="i-lucide-folder-open"/><span>{{projectName}} / {{scenarioName}}</span><span class="pill"> {{t(props.account?'connected':'local')}}</span></button>
   <div class="top-actions">
    <UButton :aria-label="t('theme')" color="neutral" variant="ghost" :icon="dark?'i-lucide-sun':'i-lucide-moon'" @click="dark=!dark"/>
    <UButton :aria-label="t('language')" color="neutral" variant="ghost" @click="lang=lang==='es'?'en':'es'">{{lang.toUpperCase()}}</UButton>
@@ -152,7 +163,12 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
    <button class="rail-brand active" :title="t('flow')" @click="drawer='none'"><UIcon name="i-lucide-workflow"/></button>
    <button :title="t('catalog')" @click="drawer=drawer==='catalog'?'none':'catalog'"><UIcon name="i-lucide-blocks"/></button>
    <button :title="t('config')" @click="selectGlobal"><UIcon name="i-lucide-settings-2"/></button>
+   <button :title="t('recommendations')" :aria-label="t('recommendations')" @click="openLab('advice')"><UIcon name="i-lucide-lightbulb"/></button>
+   <button :title="t('benchmarks')" :aria-label="t('benchmarks')" @click="openLab('benchmarks')"><UIcon name="i-lucide-gauge"/></button>
+   <button :title="t('costsExport')" :aria-label="t('costsExport')" @click="openLab('costs')"><UIcon name="i-lucide-wallet"/></button>
+   <button :title="t('customTemplates')" :aria-label="t('customTemplates')" @click="openLab('templates')"><UIcon name="i-lucide-boxes"/></button>
    <span class="rail-space"/>
+   <button v-if="props.account" :title="t('account')" :aria-label="t('account')" @click="accountOpen=true"><UIcon name="i-lucide-user"/></button>
    <button :title="t('reset')" @click="reset"><UIcon name="i-lucide-rotate-ccw"/></button>
   </nav>
   <aside class="catalog-panel" :class="{'mobile-open':drawer==='catalog'}">
@@ -162,6 +178,7 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
    <button v-for="c in filtered" :key="c.kind" class="catalog-item" draggable="true" :style="{'--node-accent':c.color}" @dragstart="drag($event,c.kind)" @click="add(c.kind)">
     <span class="catalog-icon"><UIcon :name="c.icon"/></span><span class="catalog-name"><strong>{{t(c.kind)}}</strong><small>{{c.technology}}</small></span><UIcon name="i-lucide-plus" class="add-icon"/>
    </button>
+   <section v-if="filteredTemplates.length" class="catalog-custom"><h3>{{t('customTemplates')}}</h3><button v-for="item in filteredTemplates" :key="item.id" class="catalog-item" :style="{'--node-accent':entry(item.kind).color}" draggable="true" @dragstart="dragTemplate($event,item.id)" @click="addTemplate(item.id)"><span class="catalog-icon"><UIcon :name="entry(item.kind).icon"/></span><span class="catalog-name"><strong>{{item.name}}</strong><small>{{item.technology}}</small></span><UIcon name="i-lucide-plus" class="add-icon"/></button></section>
    <div class="catalog-footer"><UIcon name="i-lucide-info"/><span>{{t('model')}}</span></div>
   </aside>
   <main class="central">
@@ -219,7 +236,7 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
       <NumberField v-model="node.data.config.cpuMs" :label="t('cpuMs')" :step=".1" :max="60000"/><NumberField v-model="node.data.config.serviceMs" :label="t('serviceMs')" :step=".1" :max="600000"/><NumberField v-model="node.data.config.baseMb" :label="t('baseMb')" :max="1048576"/><NumberField v-model="node.data.config.requestMb" :label="t('requestMb')" :step=".1" :max="1048576"/><NumberField v-model="node.data.config.limitRps" :label="t('limit')"/>
       <NumberField v-if="['cache','cdn'].includes(node.data.kind)" v-model="node.data.config.hitRate" :label="t('hitRate')" :max="100"/>
       <NumberField v-if="node.data.kind==='queue'" v-model="node.data.config.queueLimit" :label="t('queueLimit')"/>
-      <p class="hint">{{t('limitHint')}}</p>
+      <p v-if="node.data.config.calibration" class="hint">{{t('calibrationOrigin')}}: {{node.data.config.calibration.sample.label}} · {{node.data.config.calibration.sample.rps}} RPS</p><p class="hint">{{t('limitHint')}}</p>
      </section>
      <details v-if="configPreview" class="endpoint config-preview"><summary>{{t('illustrativeConfig')}}</summary><p class="hint">{{t('configPreviewHint')}}</p><pre>{{configPreview}}</pre><UButton block size="xs" color="neutral" variant="outline" @click="copyConfig">{{t('copyConfig')}}</UButton></details>
      <UButton v-if="node.data.kind!=='source'" block color="error" variant="outline" icon="i-lucide-trash-2" @click="remove">{{t('remove')}}</UButton>
@@ -244,12 +261,14 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
     </template>
     <section class="field-section"><h3><UIcon name="i-lucide-activity"/> {{t('live')}}</h3><div class="stats-card history-card"><div class="stat-line"><span>{{t('completed')}}</span><strong class="good">{{fmt(live.completed)}}</strong></div><svg viewBox="0 0 150 36"><path d="M0 35 H150" stroke="currentColor" opacity=".15"/><polyline :points="spark(history,historyMax)" stroke="#2dd4bf" stroke-width="1.5" fill="none"/><polyline :points="spark(failedHistory,historyMax)" stroke="#f87171" stroke-width="1.5" fill="none"/></svg></div></section>
     <section class="field-section"><h3>{{t('statusCodes')}}</h3><div v-for="code in statusKeys" :key="code" class="stat-line"><span><b class="status-token" :class="'http-'+code">{{code}}</b> {{t(codeKey[code])}}</span><strong>{{fmt(live.status[code])}}</strong></div><div class="stats-card history-card"><div class="stat-line"><span>{{t('activeConnections')}}</span><strong>{{fmt(Object.values(live.edgeActive).reduce((a,b)=>a+b,0))}}</strong></div><svg viewBox="0 0 150 36"><polyline :points="spark(activeHistory)" stroke="#a78bfa" stroke-width="1.5" fill="none"/></svg></div></section>
-    <section class="field-section"><h3><UIcon name="i-lucide-lightbulb"/> {{t('advice')}}</h3><div v-for="a in live.advice" :key="a.nodeId+a.code" class="advice"><UIcon name="i-lucide-alert-triangle"/><div><strong>{{model.nodes.find(n=>n.id===a.nodeId)?.data.label}}</strong><p>{{t(adviceKeys[a.code])}}</p></div></div><p v-if="!live.advice.length&&!issue" class="hint">{{t('none')}}</p></section>
-    <div class="server-controls"><UButton size="sm" color="neutral" variant="outline" block @click="server('PUT')">{{t('saveWorkspace')}}</UButton><UButton size="sm" color="neutral" variant="outline" block @click="server('GET')">{{t('loadWorkspace')}}</UButton><UButton size="sm" color="neutral" variant="ghost" block @click="restore">{{t('template')}}</UButton><UButton size="sm" color="neutral" variant="ghost" block @click="restoreGateway">{{t('gatewayExample')}}</UButton></div>
+    <section class="field-section"><h3><UIcon name="i-lucide-lightbulb"/> {{t('advice')}}</h3><UButton block size="sm" variant="outline" icon="i-lucide-lightbulb" @click="openLab('advice')">{{t('analyze')}}</UButton><div v-for="a in live.advice" :key="a.nodeId+a.code" class="advice"><UIcon name="i-lucide-alert-triangle"/><div><strong>{{model.nodes.find(n=>n.id===a.nodeId)?.data.label}}</strong><p>{{t(adviceKeys[a.code])}}</p></div></div><p v-if="!live.advice.length&&!issue" class="hint">{{t('none')}}</p></section>
+    <div class="server-controls"><p v-if="props.account" class="hint">{{t('connectedHint')}}</p><UButton v-if="props.account" size="sm" color="neutral" variant="outline" block @click="server('PUT')">{{t('saveWorkspace')}}</UButton><UButton v-if="props.account" size="sm" color="neutral" variant="outline" block @click="server('GET')">{{t('loadWorkspace')}}</UButton><UButton size="sm" color="neutral" variant="ghost" block @click="restore">{{t('template')}}</UButton><UButton size="sm" color="neutral" variant="ghost" block @click="restoreGateway">{{t('gatewayExample')}}</UButton></div>
    </div>
   </aside>
  </div>
- <WorkspaceManager v-if="manager" :workspace="workspaceState" :initial-tab="manager" @apply="applyWorkspace" @close="manager=null"/>
+ <PlanningLab v-if="lab" :model="model" :initial-tab="lab" :selected-node-id="node?.id" @close="lab=null" @update="replace" @alternative="saveAlternative"/>
+ <AccountDialog v-if="accountOpen&&props.account" :account="props.account" @close="accountOpen=false" @logout="emit('logout')"/>
+ <WorkspaceManager v-if="manager"  :workspace="workspaceState" :initial-tab="manager" @apply="applyWorkspace" @close="manager=null"/>
  <div v-if="notification" class="toast" role="status">{{notification}}</div>
 </div>
 </UApp>

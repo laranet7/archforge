@@ -18,6 +18,9 @@ services:
     build: ./src/api
     environment:
       ConnectionStrings__Database: "Host=db;Port=5432;Database=archforge;Username=archforge;Password=${POSTGRES_PASSWORD:?Run python3 scripts/init-env.py}"
+      Auth__AdminUsername: admin
+      Auth__AdminPassword: ${ARCHFORGE_ADMIN_PASSWORD:?Run python3 scripts/init-env.py --add-admin for existing installations}
+      Auth__SecureCookies: "false" # HTTP loopback only
     depends_on:
       db:
         condition: service_healthy

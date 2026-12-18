@@ -11,8 +11,11 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AccountDialog: typeof import('./src/components/AccountDialog.vue')['default']
+    AuthShell: typeof import('./src/components/AuthShell.vue')['default']
     ComponentNode: typeof import('./src/components/ComponentNode.vue')['default']
     NumberField: typeof import('./src/components/NumberField.vue')['default']
+    PlanningLab: typeof import('./src/components/PlanningLab.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     TrafficEdge: typeof import('./src/components/TrafficEdge.vue')['default']

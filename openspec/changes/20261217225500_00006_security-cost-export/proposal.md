@@ -1,0 +1,2 @@
+# 00006 — Seguridad, costos y exportación
+Cuentas locales con administrador y miembro, autenticación y autorización servidor, documentos por propietario, migración legado sólo por admin y previa decisión, sin registro público. Costos configurables independientes de proveedores con presupuesto y desglose por nodo. Exportar inventario/red y borrador Docker Compose explícitamente no desplegable sin revisión. No nube, billing ni permisos compartidos entre usuarios.

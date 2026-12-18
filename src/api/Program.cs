@@ -1,12 +1,23 @@
 using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 2_000_000);
 var connection = builder.Configuration.GetConnectionString("Database")
     ?? throw new InvalidOperationException("Database connection is required.");
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connection));
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = 429;
+    options.AddFixedWindowLimiter("login", limiter =>
+    {
+        limiter.PermitLimit = 15; limiter.Window = TimeSpan.FromMinutes(1);
+        limiter.QueueLimit = 0; limiter.AutoReplenishment = true;
+    });
+});
 var app = builder.Build();
 await using (var db = await app.Services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync())
 await using (var init = new NpgsqlCommand("""
@@ -23,51 +34,38 @@ await using (var init = new NpgsqlCommand("""
     """, db))
     await init.ExecuteNonQueryAsync();
 
+await Auth.Initialize(app.Services.GetRequiredService<NpgsqlDataSource>(), app.Configuration);
+app.UseRouting();
+app.UseRateLimiter();
+Auth.Configure(app, app.Configuration.GetValue<bool>("Auth:SecureCookies"));
 app.MapGet("/api/health", async (NpgsqlDataSource db, CancellationToken ct) =>
 {
     await using var command = db.CreateCommand("SELECT 1");
     await command.ExecuteScalarAsync(ct);
     return Results.Ok(new { status = "ok" });
 });
-app.MapGet("/api/architecture", async (NpgsqlDataSource db, CancellationToken ct) =>
+app.MapGet("/api/architecture", async Task<IResult> (HttpContext ctx, NpgsqlDataSource db, CancellationToken ct) =>
 {
-    await using var command = db.CreateCommand("SELECT document::text FROM architecture WHERE id = 1");
+    if (Auth.Current(ctx).Role != "admin") return Results.StatusCode(403);
+    await using var command = db.CreateCommand("SELECT document::text FROM architecture WHERE id=1");
     var result = await command.ExecuteScalarAsync(ct) as string;
     return result is null ? Results.NotFound() : Results.Content(result, "application/json");
 });
-app.MapPut("/api/architecture", async (HttpRequest request, NpgsqlDataSource db, CancellationToken ct) =>
+app.MapGet("/api/legacy-workspace", async Task<IResult> (HttpContext ctx, NpgsqlDataSource db, CancellationToken ct) =>
 {
-    if (!request.HasJsonContentType()) return Results.StatusCode(415);
-    JsonDocument document;
-    try { document = await JsonDocument.ParseAsync(request.Body, new JsonDocumentOptions { MaxDepth = 32 }, ct); }
-    catch (JsonException) { return Results.BadRequest(new { error = "Invalid JSON" }); }
-    using (document)
-    {
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object ||
-            !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var v) || v != 1 ||
-            !root.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String || title.GetString() is not { Length: > 0 and <= 120 } ||
-            !root.TryGetProperty("resources", out var resources) || resources.ValueKind != JsonValueKind.Object ||
-            !root.TryGetProperty("workload", out var workload) || workload.ValueKind != JsonValueKind.Object ||
-            !root.TryGetProperty("nodes", out var nodes) || nodes.ValueKind != JsonValueKind.Array || nodes.GetArrayLength() > 100 ||
-            !root.TryGetProperty("edges", out var edges) || edges.ValueKind != JsonValueKind.Array || edges.GetArrayLength() > 300)
-            return Results.BadRequest(new { error = "Unsupported architecture document" });
-        await using var command = db.CreateCommand("""
-            INSERT INTO architecture(id, document) VALUES(1, @document)
-            ON CONFLICT(id) DO UPDATE SET document = EXCLUDED.document, updated_at = now()
-            """);
-        command.Parameters.AddWithValue("document", NpgsqlDbType.Jsonb, root.GetRawText());
-        await command.ExecuteNonQueryAsync(ct);
-        return Results.NoContent();
-    }
-});
-app.MapGet("/api/workspace", async (NpgsqlDataSource db, CancellationToken ct) =>
-{
-    await using var command = db.CreateCommand("SELECT document::text FROM workspace_document WHERE id = 1");
+    if (Auth.Current(ctx).Role != "admin") return Results.StatusCode(403);
+    await using var command = db.CreateCommand("SELECT document::text FROM workspace_document WHERE id=1");
     var result = await command.ExecuteScalarAsync(ct) as string;
     return result is null ? Results.NotFound() : Results.Content(result, "application/json");
 });
-app.MapPut("/api/workspace", async (HttpRequest request, NpgsqlDataSource db, CancellationToken ct) =>
+app.MapGet("/api/workspace", async Task<IResult> (HttpContext ctx, NpgsqlDataSource db, CancellationToken ct) =>
+{
+    await using var command = db.CreateCommand("SELECT document::text FROM account_workspace WHERE account_id=@id");
+    command.Parameters.AddWithValue("id", Auth.Current(ctx).Id);
+    var result = await command.ExecuteScalarAsync(ct) as string;
+    return result is null ? Results.NotFound() : Results.Content(result, "application/json");
+});
+app.MapPut("/api/workspace", async Task<IResult> (HttpContext ctx, HttpRequest request, NpgsqlDataSource db, CancellationToken ct) =>
 {
     if (!request.HasJsonContentType()) return Results.StatusCode(415);
     JsonDocument document;
@@ -79,9 +77,10 @@ app.MapPut("/api/workspace", async (HttpRequest request, NpgsqlDataSource db, Ca
         if (!WorkspaceDocument.IsValid(root) || System.Text.Encoding.UTF8.GetByteCount(root.GetRawText()) > 1_800_000)
             return Results.BadRequest(new { error = "Invalid workspace document" });
         await using var command = db.CreateCommand("""
-            INSERT INTO workspace_document(id, document) VALUES(1, @document)
-            ON CONFLICT(id) DO UPDATE SET document = EXCLUDED.document, updated_at = now()
+            INSERT INTO account_workspace(account_id, document) VALUES(@id,@document)
+            ON CONFLICT(account_id) DO UPDATE SET document=EXCLUDED.document, updated_at=now()
             """);
+        command.Parameters.AddWithValue("id", Auth.Current(ctx).Id);
         command.Parameters.AddWithValue("document", NpgsqlDbType.Jsonb, root.GetRawText());
         await command.ExecuteNonQueryAsync(ct);
         return Results.NoContent();
@@ -109,14 +108,54 @@ internal static class WorkspaceDocument
         return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out items) &&
             items.ValueKind == JsonValueKind.Array && items.GetArrayLength() >= min && items.GetArrayLength() <= max;
     }
+    static bool Object(JsonElement e, string field, out JsonElement result)
+    {
+        result = default;
+        return e.ValueKind == JsonValueKind.Object && e.TryGetProperty(field, out result) && result.ValueKind == JsonValueKind.Object;
+    }
+    static bool Number(JsonElement e, string field, double min, double max) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetDouble(out var n) && double.IsFinite(n) && n >= min && n <= max;
+    static bool Resources(JsonElement e) =>
+        Number(e, "cores", 1, 256) && Number(e, "memoryMb", 128, 1048576) && Text(e, "os", out _);
     static bool Graph(JsonElement container)
     {
-        return container.ValueKind == JsonValueKind.Object && container.TryGetProperty("model", out var model) &&
-            Version(model, 1) && Text(model, "title", out _) &&
-            model.TryGetProperty("resources", out var resources) && resources.ValueKind == JsonValueKind.Object &&
-            model.TryGetProperty("workload", out var workload) && workload.ValueKind == JsonValueKind.Object &&
-            Array(workload, "endpoints", 1, 100, out _) &&
-            Array(model, "nodes", 1, 100, out _) && Array(model, "edges", 0, 300, out _);
+        if (!Object(container, "model", out var model) || !Version(model, 1) || !Text(model, "title", out _) ||
+            !Object(model, "resources", out var resources) || !Resources(resources) ||
+            !Object(model, "workload", out var workload) || !Number(workload, "users", 0, 10000000) ||
+            !Number(workload, "interactions", 0, 1000) || !Array(workload, "endpoints", 1, 100, out var endpoints) ||
+            !Array(model, "nodes", 1, 100, out var nodes) || !Array(model, "edges", 0, 300, out var edges) ||
+            (model.TryGetProperty("templates", out var templates) && (templates.ValueKind != JsonValueKind.Array || templates.GetArrayLength() > 20)) ||
+            (model.TryGetProperty("costs", out var costs) && costs.ValueKind != JsonValueKind.Object)) return false;
+        var endpointIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ep in endpoints.EnumerateArray())
+            if (!Text(ep, "id", out var eid) || !endpointIds.Add(eid) || !Text(ep, "method", out _) ||
+                !ep.TryGetProperty("path", out var route) || route.ValueKind != JsonValueKind.String || route.GetString() is not { Length: > 0 and <= 200 } ||
+                !Number(ep, "weight", 0, 10000) || !Number(ep, "calls", 1, 1000) || !Number(ep, "complexity", .01, 1000)) return false;
+        var nodeIds = new HashSet<string>(StringComparer.Ordinal);
+        var sourceCount = 0;
+        foreach (var node in nodes.EnumerateArray())
+        {
+            if (!Text(node, "id", out var id) || !nodeIds.Add(id) || !Text(node, "type", out var type) || type != "component" ||
+                !Object(node, "position", out var pos) || !Number(pos, "x", -100000, 100000) || !Number(pos, "y", -100000, 100000) ||
+                !Object(node, "data", out var data) || !Text(data, "kind", out var kind) ||
+                !Text(data, "label", out _) || !Text(data, "technology", out _) || !Object(data, "config", out var config) ||
+                !Object(config, "resources", out var ownResources) || !Resources(ownResources) ||
+                !Number(config, "cpuMs", 0, 60000) || !Number(config, "serviceMs", 0, 600000) ||
+                !Number(config, "baseMb", 0, 1048576) || !Number(config, "requestMb", 0, 1048576) ||
+                !Number(config, "limitRps", 0, 1000000000) || !Number(config, "hitRate", 0, 100) ||
+                !Number(config, "queueLimit", 0, 1000000000)) return false;
+            if (kind is not ("source" or "gateway" or "apiGateway" or "rateLimiter" or "api" or "cache" or "database" or "queue" or "worker" or "cdn" or "storage" or "sink")) return false;
+            if (kind == "source") sourceCount++;
+        }
+        if (sourceCount != 1) return false;
+        var edgeIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var edge in edges.EnumerateArray())
+            if (!Text(edge, "id", out var id) || !edgeIds.Add(id) || !Text(edge, "type", out var edgeType) || edgeType != "traffic" ||
+                !Text(edge, "source", out var source) || !nodeIds.Contains(source) || !Text(edge, "target", out var target) ||
+                !nodeIds.Contains(target) || source == target || !Object(edge, "data", out var data) ||
+                !Number(data, "weight", .01, 10000) || !Number(data, "networkMs", 0, 600000)) return false;
+        return true;
     }
     public static bool IsValid(JsonElement root)
     {

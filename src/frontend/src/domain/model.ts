@@ -1,3 +1,4 @@
+import {validCalibration,cleanCalibration,validCosts,cleanCosts,type Template,type Calibration,type CostSettings} from './planning-model.ts'
 export const kinds = ['source','gateway','apiGateway','rateLimiter','api','cache','database','queue','worker','cdn','storage','sink'] as const
 export type Kind = typeof kinds[number]
 export interface Resources { cores: number; memoryMb: number; os: string }
@@ -7,12 +8,12 @@ export type BalanceStrategy = 'roundRobin'|'weightedRoundRobin'|'leastConnection
 export type RateScope = 'global'|'client'
 export interface Config {
   inherit: boolean; resources: Resources; cpuMs: number; serviceMs: number; baseMb: number;
-  requestMb: number; limitRps: number; hitRate: number; queueLimit: number; enabled: boolean; healthy:boolean; healthCheck:boolean; strategy:BalanceStrategy; authRequired:boolean; policyRps:number; rateScope:RateScope;
+  requestMb: number; limitRps: number; hitRate: number; queueLimit: number; enabled: boolean; healthy:boolean; healthCheck:boolean; strategy:BalanceStrategy; authRequired:boolean; policyRps:number; rateScope:RateScope; calibration?:Calibration;
 }
 export interface FlowNode { id: string; type: 'component'; position: { x: number; y: number }; data: { kind: Kind; label: string; technology: string; config: Config } }
 export type Route = 'all'|'hit'|'miss'
 export interface FlowEdge { id: string; type: 'traffic'; source: string; target: string; data: { weight: number; route: Route; networkMs: number; method:string; path:string; fallback:boolean } }
-export interface Model { version: 1; title: string; resources: Resources; workload: Workload; nodes: FlowNode[]; edges: FlowEdge[] }
+export interface Model { version: 1; title: string; resources: Resources; workload: Workload; nodes: FlowNode[]; edges: FlowEdge[]; templates?:Template[]; costs?:CostSettings }
 export interface Entry { kind: Kind; label: string; technology: string; icon: string; color: string; cpu: number; service: number; base: number; limit: number }
 export const catalog: Entry[] = [
  {kind:'source',label:'Traffic',technology:'HTTP clients',icon:'i-lucide-users',color:'#8b8dfa',cpu:0,service:0,base:0,limit:0},
@@ -42,11 +43,24 @@ const number = (v:unknown,min:number,max:number) => typeof v==='number' && Numbe
 const str = (v:unknown,max=120) => typeof v==='string' && v.length>0 && v.length<=max
 const safeId=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(v)&&!(v in Object.prototype)
 const resources = (r:any) => !!r && number(r.cores,1,256) && number(r.memoryMb,128,1048576) && str(r.os,50)
+function validConfig(c:Config):boolean{
+  if(!c||typeof c.inherit!=='boolean'||typeof c.enabled!=='boolean'||!resources(c.resources)||!number(c.cpuMs,0,60000)||!number(c.serviceMs,0,600000)||!number(c.baseMb,0,1048576)||!number(c.requestMb,0,1048576)||!number(c.limitRps,0,1000000000)||!number(c.hitRate,0,100)||!number(c.queueLimit,0,1000000000)) return false
+  if((c.healthy!==undefined&&typeof c.healthy!=='boolean')||(c.healthCheck!==undefined&&typeof c.healthCheck!=='boolean')||(c.strategy!==undefined&&!['roundRobin','weightedRoundRobin','leastConnections'].includes(c.strategy))||(c.authRequired!==undefined&&typeof c.authRequired!=='boolean')||(c.policyRps!==undefined&&!number(c.policyRps,0,1000000000))||(c.rateScope!==undefined&&!['global','client'].includes(c.rateScope)))return false
+ return c.calibration===undefined||validCalibration(c.calibration)
+}
+function cleanConfig(c:Config):Config{
+ return {inherit:c.inherit,enabled:c.enabled,resources:{cores:c.resources.cores,memoryMb:c.resources.memoryMb,os:c.resources.os},cpuMs:c.cpuMs,serviceMs:c.serviceMs,baseMb:c.baseMb,requestMb:c.requestMb,limitRps:c.limitRps,hitRate:c.hitRate,queueLimit:c.queueLimit,healthy:c.healthy??true,healthCheck:c.healthCheck??true,strategy:c.strategy??'weightedRoundRobin',authRequired:c.authRequired??false,policyRps:c.policyRps??0,rateScope:c.rateScope??'global',...(c.calibration?{calibration:cleanCalibration(c.calibration)}:{})}
+}
 export function validate(m:unknown): string[] {
  const x=m as Model
  if(!x || x.version!==1 || !str(x.title) || !resources(x.resources) || !Array.isArray(x.nodes) || !Array.isArray(x.edges) || !x.workload || !Array.isArray(x.workload.endpoints)) return ['invalidDocument']
  if(x.nodes.length>100 || x.edges.length>300 || x.workload.endpoints.length>100) return ['documentLimit']
  if(!number(x.workload.users,0,10000000)||!number(x.workload.interactions,0,1000)||!x.workload.endpoints.length) return ['invalidWorkload']
+ if(x.costs!==undefined&&!validCosts(x.costs))return ['invalidCosts']
+ if(x.templates!==undefined){
+  if(!Array.isArray(x.templates)||x.templates.length>20)return ['invalidTemplates']
+  const templateIds=new Set<string>();for(const item of x.templates){if(!item||!safeId(item.id)||templateIds.has(item.id)||!str(item.name)||!str(item.technology)||!kinds.includes(item.kind)||['source','sink'].includes(item.kind)||!validConfig(item.config))return ['invalidTemplates'];templateIds.add(item.id)}
+ }
  const endpoints=new Set<string>()
  for(const e of x.workload.endpoints) {
   if(!e||!safeId(e.id)||endpoints.has(e.id)||!str(e.method,10)||!str(e.path,200)||!number(e.weight,0,10000)||!number(e.calls,1,1000)||!number(e.complexity,.01,1000)) return ['invalidEndpoint']
@@ -58,8 +72,7 @@ export function validate(m:unknown): string[] {
  for(const n of x.nodes){
   if(!n||!safeId(n.id)||ids.has(n.id)||n.type!=='component'||!n.data||!kinds.includes(n.data.kind)||!str(n.data.label)||!str(n.data.technology)||!n.position||!number(n.position.x,-100000,100000)||!number(n.position.y,-100000,100000)) return ['invalidNode']
   const c=n.data.config
-  if(!c||typeof c.inherit!=='boolean'||typeof c.enabled!=='boolean'||!resources(c.resources)||!number(c.cpuMs,0,60000)||!number(c.serviceMs,0,600000)||!number(c.baseMb,0,1048576)||!number(c.requestMb,0,1048576)||!number(c.limitRps,0,1000000000)||!number(c.hitRate,0,100)||!number(c.queueLimit,0,1000000000)) return ['invalidConfig']
-  if((c.healthy!==undefined&&typeof c.healthy!=='boolean')||(c.healthCheck!==undefined&&typeof c.healthCheck!=='boolean')||(c.strategy!==undefined&&!['roundRobin','weightedRoundRobin','leastConnections'].includes(c.strategy))||(c.authRequired!==undefined&&typeof c.authRequired!=='boolean')||(c.policyRps!==undefined&&!number(c.policyRps,0,1000000000))||(c.rateScope!==undefined&&!['global','client'].includes(c.rateScope)))return ['invalidConfig']
+  if(!validConfig(c))return ['invalidConfig']
   ids.add(n.id)
  }
  const links=new Set<string>(),pairs=new Set<string>(), byId=new Map(x.nodes.map(n=>[n.id,n]))
@@ -87,7 +100,7 @@ export function ingest(raw: unknown):Model {
  const issues=validate(raw); if(issues.length)throw new Error(issues[0])
  const x=raw as Model
  // Pick known fields rather than keeping untrusted VueFlow options (e.g. CSS, HTML, handlers).
- return {version:1,title:x.title,resources:{cores:x.resources.cores,memoryMb:x.resources.memoryMb,os:x.resources.os},workload:{users:x.workload.users,interactions:x.workload.interactions,endpoints:x.workload.endpoints.map(e=>({id:e.id,method:e.method,path:e.path,weight:e.weight,calls:e.calls,complexity:e.complexity,client:e.client??'Web',credentialsPct:e.credentialsPct??100,durationFactor:e.durationFactor??1}))},nodes:x.nodes.map(n=>({id:n.id,type:'component',position:{x:n.position.x,y:n.position.y},data:{kind:n.data.kind,label:n.data.label,technology:n.data.technology,config:{inherit:n.data.config.inherit,enabled:n.data.config.enabled,resources:{cores:n.data.config.resources.cores,memoryMb:n.data.config.resources.memoryMb,os:n.data.config.resources.os},cpuMs:n.data.config.cpuMs,serviceMs:n.data.config.serviceMs,baseMb:n.data.config.baseMb,requestMb:n.data.config.requestMb,limitRps:n.data.config.limitRps,hitRate:n.data.config.hitRate,queueLimit:n.data.config.queueLimit,healthy:n.data.config.healthy??true,healthCheck:n.data.config.healthCheck??true,strategy:n.data.config.strategy??'weightedRoundRobin',authRequired:n.data.config.authRequired??false,policyRps:n.data.config.policyRps??0,rateScope:n.data.config.rateScope??'global'}}})),edges:x.edges.map(e=>({id:e.id,type:'traffic',source:e.source,target:e.target,data:{weight:e.data.weight,route:e.data.route,networkMs:e.data.networkMs,method:e.data.method??'*',path:e.data.path??'*',fallback:e.data.fallback??false}}))}
+ return {version:1,title:x.title,resources:{cores:x.resources.cores,memoryMb:x.resources.memoryMb,os:x.resources.os},workload:{users:x.workload.users,interactions:x.workload.interactions,endpoints:x.workload.endpoints.map(e=>({id:e.id,method:e.method,path:e.path,weight:e.weight,calls:e.calls,complexity:e.complexity,client:e.client??'Web',credentialsPct:e.credentialsPct??100,durationFactor:e.durationFactor??1}))},nodes:x.nodes.map(n=>({id:n.id,type:'component',position:{x:n.position.x,y:n.position.y},data:{kind:n.data.kind,label:n.data.label,technology:n.data.technology,config:cleanConfig(n.data.config)}})),edges:x.edges.map(e=>({id:e.id,type:'traffic',source:e.source,target:e.target,data:{weight:e.data.weight,route:e.data.route,networkMs:e.data.networkMs,method:e.data.method??'*',path:e.data.path??'*',fallback:e.data.fallback??false}})),...(x.templates?{templates:x.templates.map(item=>({id:item.id,name:item.name,kind:item.kind,technology:item.technology,config:cleanConfig(item.config)}))}:{}),...(x.costs?{costs:cleanCosts(x.costs)}:{})}
 }
 // Reproducible example: two routes, independent API groups, synthetic invalid credentials.
 export function gatewayExample():Model{
