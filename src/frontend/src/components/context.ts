@@ -9,3 +9,6 @@ export interface FlowVisual {speed:number;traceId:string;traceNodes:Set<string>;
 export const visualKey:InjectionKey<Readonly<Ref<FlowVisual>>>=Symbol('visual')
 import type {RequestVisual} from '../domain/use-request-lab'
 export const requestVisualKey:InjectionKey<Readonly<Ref<RequestVisual>>>=Symbol('requestVisual')
+
+export interface RuntimeControls {active:boolean;canToggle:boolean;nodes:ReadonlySet<string>;edges:ReadonlySet<string>;toggle:(kind:'node'|'edge',id:string)=>void}
+export const runtimeControlsKey:InjectionKey<Readonly<Ref<RuntimeControls>>>=Symbol('runtimeControls')

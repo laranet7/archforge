@@ -92,8 +92,17 @@ def main():
     broken=copy.deepcopy(resilient);broken['projects'][0]['scenarios'][0]['model']['nodes'][1]['data']['config']['breaker']['probeRps']=0
     call(base,member,'/api/workspace','PUT',broken,expected=400)
     assert call(base,member,'/api/workspace')==resilient
+    # 00014: dependency intent survives storage even if an edge is removed.
+    dependency=copy.deepcopy(resilient)
+    cfg=dependency['projects'][0]['scenarios'][0]['model']['nodes'][1]['data']['config']
+    cfg['dependencyMode']='required';cfg['deepHealthCheck']=True
+    call(base,member,'/api/workspace','PUT',dependency,expected=204)
+    assert call(base,member,'/api/workspace')==dependency
+    broken=copy.deepcopy(dependency);broken['projects'][0]['scenarios'][0]['model']['nodes'][1]['data']['config']['dependencyMode']='invalid'
+    call(base,member,'/api/workspace','PUT',broken,expected=400)
+    assert call(base,member,'/api/workspace')==dependency
     # Frontend and API share the closed allowlist of library provenance IDs.
-    for example in ('monolith','layered','hexagonal','clean','modularMonolith','microservices','ecommerceMicroservices','eventDriven','cqrs','cacheAside','cdnStatic','rateLimited'):
+    for example in ('monolith','layered','hexagonal','clean','modularMonolith','microservices','ecommerceMicroservices','ecommerceCheckout','eventDriven','cqrs','cacheAside','cdnStatic','rateLimited'):
         extended=copy.deepcopy(resilient);extended['projects'][0]['scenarios'][0]['model']['exampleId']=example
         call(base,member,'/api/workspace','PUT',extended,expected=204)
         assert call(base,member,'/api/workspace')==extended

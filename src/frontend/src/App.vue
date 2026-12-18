@@ -9,12 +9,15 @@ import ProjectHome from './components/ProjectHome.vue'
 import ProjectSwitcher from './components/ProjectSwitcher.vue'
 import {reviewArchitecture} from './domain/architecture-review'
 import {readWorkspace,activeProject,activeScenario,deserialize,emptyWorkspace,project,scenario,select,MAX_PROJECTS,MAX_SCENARIOS,MAX_BYTES,workspaceContentSignature,preferredScenario,type Workspace} from './domain/workspace'
-import {catalog,initial,blankModel,ingest,makeNode,makeEdge,uid,validate,entry,removeGraphElements,type Model,type Kind,type Route,type FlowEdge,type Resources,type ExampleId} from './domain/model'
+import {catalog,initial,blankModel,ingest,makeNode,makeEdge,uid,validate,entry,hasAppDependency,dependencyMode,removeGraphElements,type Model,type Kind,type Route,type FlowEdge,type Resources,type ExampleId} from './domain/model'
 import {simulate,emptyResult,freshState,trafficColor,type Advice,type StatusCode} from './domain/simulation'
 import {es,en,type Key} from './locales/dict'
-import {liveKey,playingKey,translationKey,visualKey,requestVisualKey} from './components/context'
+import {liveKey,playingKey,translationKey,visualKey,requestVisualKey,runtimeControlsKey} from './components/context'
 import {impact,technicalConfiguration} from './domain/resilience-labs'
 import TraceInspector from './components/TraceInspector.vue'
+import RequestPlayback from './components/RequestPlayback.vue'
+import IncidentHistory from './components/IncidentHistory.vue'
+import {MAX_INTERVENTIONS,replayInterventions,type Intervention} from './domain/interventions'
 import RequestControls from './components/RequestControls.vue'
 import RequestTracePanel from './components/RequestTracePanel.vue'
 import RequestComparison from './components/RequestComparison.vue'
@@ -59,6 +62,22 @@ const playing=ref(false),live=ref(emptyResult()),simState=ref(freshState()),spee
 const requestLab=useRequestLab(model,speed,t),{mode:requestMode,playing:requestPlaying,report:requestReport,busy:requestBusy,eligibility:requestEligibility,visual:requestVisual}=requestLab
 const requestCompareWorkspace=ref<Workspace|null>(null)
 provide(requestVisualKey,requestVisual)
+const continuousIncidents=ref<Intervention[]>([])
+const continuousOffline=computed(()=>replayInterventions(continuousIncidents.value,simState.value.clock*1000))
+const runtimeControls=computed(()=>{
+ const discrete=requestMode.value!=='continuous',state=discrete?requestLab.incidentState.value:continuousOffline.value
+ const active=discrete?requestLab.liveActive.value:hasRun.value
+ const count=discrete?(requestReport.value?.incidents?.length??0):continuousIncidents.value.length
+ return {active,canToggle:active&&count<MAX_INTERVENTIONS&&(!discrete||!requestLab.liveAwait.value),nodes:state.nodes,edges:state.edges,toggle:toggleRuntime}
+})
+provide(runtimeControlsKey,runtimeControls)
+function toggleRuntime(kind:'node'|'edge',id:string){
+ if(!runtimeControls.value.canToggle)return
+ const offline=!(kind==='node'?runtimeControls.value.nodes:runtimeControls.value.edges).has(id),action={targetType:kind,targetId:id,offline}
+ if(requestMode.value==='continuous')continuousIncidents.value=[...continuousIncidents.value,{...action,atMs:simState.value.clock*1000,observed:{success:live.value.completed,failed:live.value.failed,unit:'rps'}}]
+ else requestLab.intervene(action)
+}
+
 let lastTickStart=freshState()
 const history=ref<number[]>([]),failedHistory=ref<number[]>([]),activeHistory=ref<number[]>([])
 const statusKeys:StatusCode[]=[200,401,404,429,503]
@@ -129,18 +148,18 @@ let interval:ReturnType<typeof setInterval>|undefined,saveTimer:ReturnType<typeo
 function refresh(advance=false){
  if(!hasRun.value){live.value=emptyResult();return}
  if(advance)lastTickStart=simState.value
- const result=simulate(model.value,lastTickStart,1,traceId.value||undefined)
+ const result=simulate(model.value,lastTickStart,1,traceId.value||undefined,replayInterventions(continuousIncidents.value,lastTickStart.clock*1000))
  live.value=result
  if(result.issues.length){if(playing.value)stop();return}
  if(advance){simState.value=result.state;history.value=[...history.value.slice(-29),result.completed];failedHistory.value=[...failedHistory.value.slice(-29),result.failed];activeHistory.value=[...activeHistory.value.slice(-29),Object.values(result.edgeActive).reduce((a,b)=>a+b,0)]}
 }
 function stop(){requestLab.stop();playing.value=false;if(interval)clearInterval(interval);interval=undefined}
 function arm(){if(interval)clearInterval(interval);interval=setInterval(()=>refresh(true),1000/speed.value)}
-function start(){if(requestMode.value!=='continuous'){requestLab.toggle();if(requestMode.value==='single')prepareRequestTrace();return}if(playing.value){stop();return}if(!canSimulate.value){toast(t('guideWaiting'));return}hasRun.value=true;refresh();if(live.value.issues.length)return;playing.value=true;refresh(true);if(playing.value)arm()}
+function start(){if(requestMode.value!=='continuous'){if(requestReport.value||requestLab.liveActive.value)requestLab.toggle();else requestLab.startLive();prepareRequestTrace();showGuide.value=false;return}if(playing.value){stop();return}if(!canSimulate.value){toast(t('guideWaiting'));return}hasRun.value=true;showGuide.value=false;refresh();if(live.value.issues.length)return;playing.value=true;refresh(true);if(playing.value)arm()}
 function step(){if(!canSimulate.value){toast(t('guideWaiting'));return}stop();hasRun.value=true;refresh(true)}
-function reset(){requestLab.reset();stop();hasRun.value=false;simState.value=freshState();lastTickStart=freshState();history.value=[];failedHistory.value=[];activeHistory.value=[];refresh()}
+function reset(){continuousIncidents.value=[];requestLab.reset();stop();hasRun.value=false;simState.value=freshState();lastTickStart=freshState();history.value=[];failedHistory.value=[];activeHistory.value=[];refresh()}
 watch(requestMode,()=>{reset();traceId.value='';impactTarget.value='';if(requestMode.value!=='continuous')prepareRequestTrace();if(model.value.nodes.length)fitAfterLoad()})
-watch(requestReport,(value,previous)=>{if(value&&!previous&&model.value.nodes.length)fitAfterLoad()})
+watch(requestReport,(value,previous)=>{if(value&&!previous&&model.value.nodes.length){showGuide.value=false;fitAfterLoad()}})
 function openRequestComparison(){try{stop();requestCompareWorkspace.value=syncWorkspace()}catch{toast(t('invalidDocument'))}}
 const requestCompareSettings=computed(()=>({...requestLab.settings.value,mode:requestMode.value==='continuous'?'single' as const:requestMode.value,...(requestMode.value==='single'?{count:1,spreadMs:0}:{})}))
 watch(speed,()=>{if(playing.value)arm()})
@@ -168,7 +187,7 @@ function openManager(tab:'projects'|'versions'|'compare'){
  try{stop();workspaceState.value=syncWorkspace();manager.value=tab}catch(error){toast(t((error instanceof Error&&error.message in es?error.message:'error') as Key))}
 }
 function applyWorkspace(next:Workspace,reload:boolean){
- try{const clean=deserialize(next);workspaceState.value=clean;if(!clean.projects.length){view.value='home';manager.value=null;reload=true}if(reload){stop();clearSelection();canvasTool.value='select';model.value=selectedModel(clean);traceId.value='';impactTarget.value='';newEndpointId.value='';reset();showGuide.value=!canSimulate.value;if(view.value==='studio')fitAfterLoad()}
+ try{const clean=deserialize(next);workspaceState.value=clean;if(!clean.projects.length){view.value='home';manager.value=null;reload=true}if(reload){stop();clearSelection();canvasTool.value='select';model.value=selectedModel(clean);requestLab.resetJourneys();traceId.value='';impactTarget.value='';newEndpointId.value='';reset();showGuide.value=!canSimulate.value;if(view.value==='studio')fitAfterLoad()}
   if(!props.account&&!recovery.value)localStorage.setItem(key,JSON.stringify(clean))
  }catch(error){toast(t((error instanceof Error&&error.message in es?error.message:'error') as Key))}
 }
@@ -189,7 +208,7 @@ async function removeProject(id:string){if(!await confirmAction('confirmProjectD
 async function importHome(file:File){try{if(file.size>MAX_BYTES*2)throw Error('workspaceLimit');const raw=JSON.parse(await file.text());if(raw?.version===1){const next=syncWorkspace();if(next.projects.length>=MAX_PROJECTS)throw Error('workspaceLimit');const m=ingest(raw),p=project(m.title,m,t('baseline'));next.projects.push(p);select(next,p.id,p.scenarios[0]!.id);applyWorkspace(next,true)}else{const imported=deserialize(raw);if(!await confirmAction('confirmWorkspaceImport','import',true))return;applyWorkspace(imported,true)}toast(t('loaded'))}catch{toast(t('invalidWorkspace'))}}
 const simulationSignature=()=>JSON.stringify({resources:model.value.resources,workload:model.value.workload,nodes:model.value.nodes.map(n=>({id:n.id,kind:n.data.kind,config:n.data.config})),edges:model.value.edges.map(e=>({id:e.id,source:e.source,target:e.target,data:e.data})),faults:model.value.faults})
 let signature=simulationSignature()
-watch(model,()=>{const next=simulationSignature();if(signature!==next){signature=next;requestLab.reset();if(!canSimulate.value){stop();hasRun.value=false}simState.value=freshState();lastTickStart=freshState();if(traceId.value&&!model.value.workload.endpoints.some(ep=>ep.id===traceId.value))traceId.value='';const [kind,id]=impactTarget.value.split(':');if(id&&!(kind==='edge'?model.value.edges:model.value.nodes).some(item=>item.id===id))impactTarget.value='';history.value=[];failedHistory.value=[];activeHistory.value=[];refresh(playing.value)}
+watch(model,()=>{const next=simulationSignature();if(signature!==next){signature=next;continuousIncidents.value=[];requestLab.reset();if(!canSimulate.value){stop();hasRun.value=false}simState.value=freshState();lastTickStart=freshState();if(traceId.value&&!model.value.workload.endpoints.some(ep=>ep.id===traceId.value))traceId.value='';const [kind,id]=impactTarget.value.split(':');if(id&&!(kind==='edge'?model.value.edges:model.value.nodes).some(item=>item.id===id))impactTarget.value='';history.value=[];failedHistory.value=[];activeHistory.value=[];refresh(playing.value)}
  else if(!playing.value)refresh();if(saveTimer)clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveLocal(),450)},{deep:true})
 onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeUnload);stop();clearTimeout(saveTimer);saveLocal()})
 function selectNode(_e:NodeMouseEvent){void nextTick(syncGraphInspector)}
@@ -216,7 +235,7 @@ function connect(c:Connection){
  if(source.data.kind==='replicaRouter'){e.data.replicaRole=links.some(e=>e.data.replicaRole==='primary')?'replica':'primary';e.data.lagMs=0}
  if(source.data.kind==='shardRouter'){const count=source.data.config.shard?.count??2,index=Array.from({length:count},(_,i)=>i).find(i=>!links.some(e=>e.data.shardIndex===i));if(index===undefined){toast(t('shardHint'));return}e.data.shardIndex=index}
  const candidate={...model.value,edges:[...model.value.edges,e]},errors=validate(candidate,true)
- if(errors.length){toast(t(errors[0] as Key));return}model.value.edges.push(e);removeSelectedElements();selected.value={type:'edge',id:e.id}
+ if(errors.length){toast(t(errors[0] as Key));return}model.value.edges.push(e);if(hasAppDependency(source)&&source.data.config.dependencyMode!=='optional')source.data.config.dependencyMode='required';removeSelectedElements();selected.value={type:'edge',id:e.id}
 }
 async function remove(useGraphSelection=false){
  const nodes=useGraphSelection&&selectionCount.value?graphSelection.value.nodes:node.value?[node.value.id]:[]
@@ -228,7 +247,7 @@ async function remove(useGraphSelection=false){
 }
 function addEndpoint(){if(model.value.workload.endpoints.length>=100)return;newEndpointId.value=uid();model.value.workload.endpoints.push({id:newEndpointId.value,method:'GET',path:'/api/resource',weight:1,calls:1,complexity:1,client:'Web',credentialsPct:100,durationFactor:1})}
 function setRoute(e:FlowEdge,route:Route){const previous=e.data.route;e.data.route=route;const errors=validate(model.value,true);if(errors.length){e.data.route=previous;toast(t(errors[0] as Key))}}
-function replace(m:Model){stop();clearSelection();canvasTool.value='select';model.value=ingest(m);traceId.value='';impactTarget.value='';reset();saveLocal();fitAfterLoad()}
+function replace(m:Model){stop();clearSelection();canvasTool.value='select';model.value=ingest(m);requestLab.resetJourneys();traceId.value='';impactTarget.value='';reset();saveLocal();fitAfterLoad()}
 function download(){try{const data=JSON.stringify(ingest(model.value),null,2);const a=document.createElement('a');const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.href=url;a.download='archforge-flow.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch{toast(t('error'))}}
 async function upload(e:Event){const input=e.target as HTMLInputElement,f=input.files?.[0];try{if(!f)return;if(f.size>2_000_000)throw Error('documentLimit');replace(ingest(JSON.parse(await f.text())));toast(t('loaded'))}catch(err){toast(t((err instanceof Error&&err.message in es?err.message:'invalidDocument') as Key))}finally{input.value=''}}
 async function server(method:'GET'|'PUT'){
@@ -329,9 +348,9 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
     <div><div class="crumb">{{projectName}} / {{scenarioName}}</div><h1>{{model.title}}</h1></div>
     <div class="canvas-actions"><span class="run-status" :class="{running:playing||requestPlaying}"><i/>{{(playing||requestPlaying)?t('running'):(hasRun||requestReport)?t('paused'):t('draftStatus')}}</span><UButton v-if="model.exampleId" color="neutral" variant="ghost" size="sm" icon="i-lucide-info" @click="showExample(model.exampleId)">{{t('exampleInfo')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-info" :aria-label="t('guideToggle')" @click="showGuide=!showGuide"/><UButton color="neutral" variant="outline" size="sm" icon="i-lucide-settings-2" @click="selectGlobal">{{t('config')}}</UButton></div>
    </section>
-   <section v-if="showGuide" class="build-guide">
+   <section v-if="showGuide&&!(guideStep===3&&(hasRun||requestReport))" class="build-guide" :class="{'guide-compact':guideStep===3}">
     <header><div class="guide-steps"><span v-for="(label,i) in guideLabels" :key="label" :class="{done:i<guideStep||(i===3&&hasRun),current:i===guideStep&&!hasRun}"><UIcon v-if="i<guideStep||(i===3&&hasRun)" name="i-lucide-check-circle"/><b v-else>{{i+1}}</b>{{t(label)}}</span></div><UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" :aria-label="t('guideHide')" @click="showGuide=false"/></header>
-    <div v-if="model.nodes.length" class="guide-body"><div><strong>{{t(guideTitles[guideStep]!)}}</strong><p>{{t(guideHints[guideStep]!)}}</p></div>
+    <div v-if="model.nodes.length&&guideStep!==3" class="guide-body"><div><strong>{{t(guideTitles[guideStep]!)}}</strong><p>{{t(guideHints[guideStep]!)}}</p></div>
      <UButton v-if="guideStep===0&&model.nodes.length" size="sm" icon="i-lucide-plus" @click="add('source')">{{t('guideSourceAction')}}</UButton>
      <UButton v-else-if="guideStep===1&&!firstTarget" size="sm" icon="i-lucide-plus" @click="add('api')">{{t('guideApiAction')}}</UButton>
      <UButton v-else-if="guideStep===1" size="sm" icon="i-lucide-arrow-right" @click="guideConnect">{{t('guideLink')}} {{origin?.data.label}} → {{firstTarget?.data.label}}</UButton>
@@ -347,7 +366,6 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
     <div><span>{{t('latency')}}</span><strong>{{fmt(live.latencyMs)}}<small> ms</small></strong></div>
     <div><span>{{t('backlog')}}</span><strong>{{fmt(live.backlog)}}</strong></div>
    </div>
-   <div v-if="requestMode==='continuous'&&(canSimulate||hasRun)" class="playback-bar"><span class="clock-value"><UIcon name="i-lucide-timer"/> {{t('simulationTime')}} <b>{{fmt(simState.clock)}} s</b></span><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-step-forward" :aria-label="t('stepTick')" :title="t('stepTick')" @click="step"/><span class="playback-spacer"/><button v-if="live.activeFaults.length" class="active-fault-chip" @click="openTrace"><UIcon name="i-lucide-alert-triangle"/> {{live.activeFaults.length}} {{t('faultsNow')}}</button><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-shield-alert" @click="openResilience('faults')">{{t('faultSchedule')}} <span v-if="model.faults?.length">({{model.faults.length}})</span></UButton></div>
    <div ref="canvasRef" class="canvas" :class="['tool-'+canvasTool]" tabindex="0" :aria-label="t('flow')" @pointerdown.capture="canvasPointer" @keydown="canvasKeyboard" @contextmenu.prevent @dragover.prevent @drop.prevent="drop">
     <VueFlow id="studio" v-model:nodes="model.nodes" v-model:edges="model.edges" :node-types="nodeTypes" :edge-types="edgeTypes" :min-zoom=".15" :max-zoom="2.5" :default-edge-options="{type:'traffic'}" :delete-key-code="null" :selection-key-code="canvasTool==='select'" :selection-mode="SelectionMode.Full" :pan-on-drag="canvasTool==='pan'?true:[1,2]" :nodes-draggable="canvasTool==='select'" :nodes-connectable="canvasTool==='select'" :elements-selectable="canvasTool==='select'" :pan-activation-key-code="null" fit-view-on-init @connect="connect" @node-click="selectNode" @edge-click="selectEdge" @selection-end="syncGraphInspector" @pane-click="selected={type:'global'}">
      <Background :gap="22" :size="1" pattern-color="var(--grid-dot)"/>
@@ -377,6 +395,8 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
     </div>
     <div v-if="hasRun" class="canvas-legend"><div class="class-legend"><button v-for="ep in model.workload.endpoints.slice(0,6)" :key="ep.id" :title="ep.client+' · '+ep.method+' '+ep.path" :class="{active:traceId===ep.id}" @click="traceId=traceId===ep.id?'':ep.id;selected={type:'trace'};drawer='inspector'"><i :style="{background:trafficColor(ep.id)}"/>{{ep.method}} {{ep.path}}</button><span v-if="model.workload.endpoints.length>6">+{{model.workload.endpoints.length-6}}</span></div><span class="muted">{{t('trafficHint')}}</span></div>
    </div>
+   <div v-if="requestMode==='continuous'&&(canSimulate||hasRun)" class="playback-bar"><span class="clock-value"><UIcon name="i-lucide-timer"/> {{t('simulationTime')}} <b>{{fmt(simState.clock)}} s</b></span><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-step-forward" :aria-label="t('stepTick')" :title="t('stepTick')" @click="step"/><span class="playback-spacer"/><button v-if="live.activeFaults.length" class="active-fault-chip" @click="openTrace"><UIcon name="i-lucide-alert-triangle"/> {{live.activeFaults.length}} {{t('faultsNow')}}</button><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-shield-alert" @click="openResilience('faults')">{{t('faultSchedule')}} <span v-if="model.faults?.length">({{model.faults.length}})</span></UButton></div>
+   <RequestPlayback v-if="requestMode!=='continuous'" :lab="requestLab" @trace="openTrace"/>
    <footer class="bottom-bar"><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-maximize" @click="fitView({padding:.18})">{{t('fit')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" @click="reset">{{t('reset')}}</UButton><span class="bottom-spacer"/><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-download" @click="download">{{t('export')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-upload" @click="file?.click()">{{t('import')}}</UButton><input ref="file" type="file" accept=".json,application/json" hidden @change="upload"/></footer>
   </main>
   <aside class="inspector" :class="{'mobile-open':drawer==='inspector'}">
@@ -402,8 +422,10 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
       <template v-if="metrics.replicationDemand>0"><div class="stat-line"><span>{{t('replayDemand')}}</span><strong>{{fmt(metrics.replicationDemand)}}</strong></div><div class="stat-line"><span>{{t('replayApplied')}}</span><strong>{{fmt(metrics.replicationApplied)}}</strong></div></template>
       <div v-if="metrics.dropped>0" class="status-inline"><span v-for="code in statusKeys.filter(c=>c!==200&&metrics?.status[c])" :key="code" :title="t(codeKey[code])" :class="'http-'+code">{{code}} · {{fmt(metrics.status[code])}}</span></div>
      </div>
+     <section class="field-section runtime-section"><h3>{{t('runtimeAvailability')}}</h3><UButton :disabled="!runtimeControls.canToggle" color="neutral" variant="outline" block :icon="runtimeControls.nodes.has(node.id)?'i-lucide-power':'i-lucide-power-off'" @click="toggleRuntime('node',node.id)">{{t(runtimeControls.nodes.has(node.id)?'interventionOn':'interventionOff')}}</UButton><p class="hint">{{t('incidentTemporary')}}</p></section>
      <section class="field-section"><h3>{{t('config')}}</h3><label class="field">{{t('name')}}<input v-model.trim="node.data.label" maxlength="120"/></label><label class="field">{{t('technology')}}<input v-model.trim="node.data.technology" maxlength="120"/></label><label class="check"><input type="checkbox" v-model="node.data.config.enabled"/>{{t('enabled')}}</label><label v-if="node.data.kind!=='source'" class="check"><input type="checkbox" v-model="node.data.config.healthy"/>{{t('healthy')}}</label></section>
-     <section v-if="node.data.kind==='gateway'" class="field-section"><h3>{{t('strategy')}}</h3><label class="field">{{t('strategy')}}<select v-model="node.data.config.strategy" :aria-label="t('strategy')"><option value="roundRobin">{{t('roundRobin')}}</option><option value="weightedRoundRobin">{{t('weightedRoundRobin')}}</option><option value="leastConnections">{{t('leastConnections')}}</option></select></label><label class="check"><input type="checkbox" v-model="node.data.config.healthCheck"/>{{t('healthCheck')}}</label><p class="hint">{{t('balanceHint')}}</p></section>
+     <section v-if="hasAppDependency(node)" class="field-section"><h3>{{t('dependencyTitle')}}</h3><label class="field">{{t('dependencyMode')}}<select :value="dependencyMode(node,model.edges)" @change="node.data.config.dependencyMode=($event.target as HTMLSelectElement).value as NonNullable<typeof node.data.config.dependencyMode>"><option value="required">{{t('dependencyRequired')}}</option><option value="optional">{{t('dependencyOptional')}}</option><option value="local">{{t('dependencyLocal')}}</option></select></label><p class="hint">{{t('dependencyHint')}}</p><p v-if="dependencyMode(node,model.edges)==='required'&&!model.edges.some(e=>e.source===node?.id)" class="bad">{{t('ruleRequiredDependency')}}</p></section>
+     <section v-if="node.data.kind==='gateway'" class="field-section"><h3>{{t('strategy')}}</h3><label class="field">{{t('strategy')}}<select v-model="node.data.config.strategy" :aria-label="t('strategy')"><option value="roundRobin">{{t('roundRobin')}}</option><option value="weightedRoundRobin">{{t('weightedRoundRobin')}}</option><option value="leastConnections">{{t('leastConnections')}}</option></select></label><label class="check"><input type="checkbox" v-model="node.data.config.healthCheck"/>{{t('healthCheck')}}</label><label class="check"><input type="checkbox" v-model="node.data.config.deepHealthCheck" :disabled="!node.data.config.healthCheck"/>{{t('deepHealthCheck')}}</label><p class="hint">{{t('deepHealthHint')}}</p><p class="hint">{{t('balanceHint')}}</p></section>
      <section v-if="['apiGateway','rateLimiter'].includes(node.data.kind)" class="field-section"><h3>{{t('policy')}}</h3><label v-if="node.data.kind==='apiGateway'" class="check"><input type="checkbox" v-model="node.data.config.authRequired"/>{{t('authRequired')}}</label><NumberField v-model="node.data.config.policyRps" :label="t('policyRps')"/><label class="field">{{t('rateScope')}}<select v-model="node.data.config.rateScope"><option value="global">{{t('globalScope')}}</option><option value="client">{{t('clientScope')}}</option></select></label><p class="hint">{{t('policyHint')}}</p></section>
      <section v-if="node.data.kind==='circuitBreaker'&&node.data.config.breaker" class="field-section"><h3>{{t('breakerPolicy')}}</h3><NumberField v-model="node.data.config.breaker.thresholdPct" :label="t('breakerThreshold')" :min="1" :max="100"/><NumberField :model-value="node.data.config.breaker.badTicks" @update:model-value="node.data.config.breaker!.badTicks=Math.floor($event)" :label="t('breakerTicks')" :min="1" :max="20"/><NumberField :model-value="node.data.config.breaker.cooldownSec" @update:model-value="node.data.config.breaker!.cooldownSec=Math.floor($event)" :label="t('breakerCooldown')" :min="1" :max="120"/><NumberField v-model="node.data.config.breaker.probeRps" :label="t('breakerProbeRps')" :min=".01" :max="1000000"/><p class="hint">{{t('breakerHint')}}</p></section>
      <section v-if="node.data.kind==='replicaRouter'&&node.data.config.replica" class="field-section"><h3>{{t('replicaPolicy')}}</h3><label class="check"><input type="checkbox" v-model="node.data.config.replica.readFallback"/>{{t('fallbackPrimary')}}</label><NumberField v-model="node.data.config.replica.maxLagMs" :label="t('maxReplicaLag')" :max="600000"/><NumberField v-model="node.data.config.replica.replayFactor" :label="t('replayFactor')" :max="10" :step=".1"/><p class="hint">{{t('replicaHint')}}</p></section>
@@ -422,7 +444,7 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
      <UButton block color="error" variant="outline" icon="i-lucide-trash-2" @click="remove()">{{t('remove')}}</UButton>
     </template>
     <template v-else-if="edge">
-     <section class="field-section"><h3>{{model.nodes.find(n=>n.id===edge?.source)?.data.label}} → {{model.nodes.find(n=>n.id===edge?.target)?.data.label}}</h3><p class="hint">{{t('guideConnectionExplain')}}</p><div v-if="hasRun" class="stats-card"><span>{{t('processed')}}</span><strong class="big">{{fmt(live.edge[edge.id]??0)}} RPS</strong></div>
+     <section class="field-section"><h3>{{model.nodes.find(n=>n.id===edge?.source)?.data.label}} → {{model.nodes.find(n=>n.id===edge?.target)?.data.label}}</h3><p class="hint">{{t('guideConnectionExplain')}}</p><UButton :disabled="!runtimeControls.canToggle" color="neutral" variant="outline" block :icon="runtimeControls.edges.has(edge.id)?'i-lucide-plug':'i-lucide-unplug'" @click="toggleRuntime('edge',edge.id)">{{t(runtimeControls.edges.has(edge.id)?'interventionOn':'interventionOff')}}</UButton><p class="hint">{{t('incidentTemporary')}}</p><div v-if="hasRun" class="stats-card"><span>{{t('processed')}}</span><strong class="big">{{fmt(live.edge[edge.id]??0)}} RPS</strong></div>
       <div v-if="live.edgeFaults[edge.id]?.length" class="fault-indicator"><UIcon name="i-lucide-alert-triangle"/>{{t('faultActive')}}</div><div v-if="live.edgeDropped[edge.id]" class="stat-line"><span>{{t('linkDropped')}}</span><strong class="bad">{{fmt(live.edgeDropped[edge.id]??0)}}</strong></div>
       <template v-if="(live.edgeReplication[edge.id]??0)>0"><div class="stat-line"><span>{{t('replayDemand')}}</span><strong>{{fmt(live.edgeReplication[edge.id]??0)}}</strong></div><div class="stat-line"><span>{{t('replayApplied')}}</span><strong>{{fmt(live.edgeReplayApplied[edge.id]??0)}}</strong></div></template>
       <template v-if="edgeSourceKind==='replicaRouter'"><label class="field">{{t('replicaRole')}}<select v-model="edge.data.replicaRole"><option value="primary">{{t('primaryRole')}}</option><option value="replica">{{t('readReplicaRole')}}</option></select></label><NumberField v-if="edge.data.replicaRole==='replica'" :model-value="edge.data.lagMs??0" :label="t('assumedLag')" :max="600000" @update:model-value="edge.data.lagMs=$event"/></template>
@@ -443,6 +465,7 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
       <UButton color="neutral" variant="outline" block icon="i-lucide-plus" size="sm" @click="addEndpoint">{{t('addEndpoint')}}</UButton><p class="hint">{{t('endpointsHint')}}</p>
      </section>
     </template>
+    <IncidentHistory v-if="requestMode==='continuous'&&continuousIncidents.length" :rows="continuousIncidents" :model="model" :clock="simState.clock*1000"/>
     <details v-if="configPreview&&selected.type!=='trace'" class="endpoint config-preview"><summary>{{t('technicalConfig')}}</summary><p class="hint">{{t('technicalHint')}}</p><pre>{{configPreview}}</pre><div class="manager-row"><UButton size="xs" color="neutral" variant="outline" @click="copyConfig">{{t('copyConfig')}}</UButton><UButton size="xs" color="neutral" variant="outline" icon="i-lucide-download" @click="downloadConfig">{{t('exportConfig')}}</UButton></div></details>
     <p v-if="!hasRun&&selected.type!=='trace'" class="hint">{{t('noResultsYet')}}</p>
     <template v-if="hasRun&&selected.type!=='trace'">

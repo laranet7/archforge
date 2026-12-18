@@ -1,0 +1,7 @@
+- [x] 14h/j: dependencias y salud profunda en ambos motores, migración y revisión.
+- [x] 14b: patrones de llegada validados y deterministas.
+- [x] 14c/d/i/e: agenda incremental, cortes temporales de nodo/enlace, incidentes.
+- [x] 14a: barra compacta, modal, inspector y guía.
+- [x] 14f: plantilla ampliada de comercio.
+- [x] 14g: QA 102/102 dominio, 7 smoke de navegador, build, seguridad y documentación.
+- [ ] OPS: integración real .NET/PostgreSQL y aceptación.

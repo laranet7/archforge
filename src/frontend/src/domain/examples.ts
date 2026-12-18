@@ -21,6 +21,7 @@ export const examples:Example[]=[
  described('modularMonolith','fundamentals','Modular',undefined,undefined,['conceptCatalog','conceptOrders','conceptSharedInfra']),
  described('microservices','distributed','Microservices'),
  described('ecommerceMicroservices','distributed','Ecommerce'),
+ described('ecommerceCheckout','distributed','Checkout'),
  described('gateway','distributed','Gateway'),
  described('gatewayChain','distributed','Chain'),
  described('eventDriven','async','Event'),
@@ -81,6 +82,21 @@ export function templateModel(id:ExampleId):Model{
   ]
   // Redis here is the authoritative conceptual key-value store, not cache-aside.
   Object.assign(m.nodes.find(n=>n.id==='cart-db')!.data.config,{cpuMs:1,serviceMs:3,baseMb:128})
+  return ingest(m)
+ }
+ if(id==='ecommerceCheckout'){
+  const m=templateModel('ecommerceMicroservices');m.exampleId=id;m.title='E-commerce — inventory & payments'
+  // Optional frontend hop; all requests still use the gateway. Two new operations/services.
+  m.nodes.forEach(n=>{if(n.id!=='clients')n.position.x+=250})
+  const web=named('api',250,270,'web','Web application','HTTP frontend');m.nodes.push(web)
+  m.edges=m.edges.filter(e=>e.id!=='clients-gw');m.edges.push(link('clients','web'),link('web','gw'))
+  const add=(id:string,label:string,store:string,path:string,y:number)=>{
+   const api=named('api',770,y,id,label),db=named('database',1030,y,id+'-db',store)
+   m.nodes.push(api,db);m.edges.push(link('gw',id,{method:'POST',path}),link(id,db.id))
+   m.workload.endpoints.push({...m.workload.endpoints[4]!,id,method:'POST',path,weight:5})
+  }
+  add('inventory','Inventory service','Stock DB','/api/inventory/reservations',720)
+  add('payment','Payment service','Payment ledger','/api/payments',900)
   return ingest(m)
  }
  if(id==='eventDriven'){

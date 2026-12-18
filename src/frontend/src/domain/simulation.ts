@@ -1,5 +1,6 @@
+import {dependencyHealthy} from './dependencies.ts'
 import {faultEffects,defaultBreaker,defaultReplica,defaultShard,hashShard,readMethod,type FaultEvent,type BreakerPhase} from './resilience-model.ts'
-import { type Model, type FlowNode, type FlowEdge, type Endpoint, validate, topological } from './model.ts'
+import { type Model, type FlowNode, type FlowEdge, type Endpoint, validate, topological, hasAppDependency, dependencyMode } from './model.ts'
 export type StatusCode=200|401|404|429|503
 export type StatusCounts=Record<StatusCode,number>
 export const counters=():StatusCounts=>({200:0,401:0,404:0,429:0,503:0})
@@ -45,14 +46,14 @@ function applyPolicy(traffic:Traffic[],limit:number,scope:'global'|'client'):{ad
  for(const g of groups.values()){const total=sum(g);const allowed=Math.min(total,limit);admitted.push(...scale(g,total>0?allowed/total:0));rejected+=total-allowed}
  return {admitted,rejected}
 }
-export function simulate(m:Model, previous:SimulationState|Record<string,number>={},seconds=1,traceEndpointId?:string):Result{
+export function simulate(m:Model, previous:SimulationState|Record<string,number>={},seconds=1,traceEndpointId?:string,offline?:{nodes:ReadonlySet<string>;edges:ReadonlySet<string>}):Result{
  const r=emptyResult();r.issues=validate(m);if(r.issues.length)return r
  const delta=Math.min(10,Math.max(.01,Number.isFinite(seconds)?seconds:1))
  const prior=('clock' in previous&&typeof previous.clock==='number'&&'queues' in previous&&'active' in previous)?previous as SimulationState:null
  const clock=prior?.clock??0;r.state.clock=clock+delta;r.startSec=clock
  const effects=faultEffects(m.faults??[],clock);r.activeFaults=effects.active
- const nodeAvailable=(n:FlowNode)=>n.data.config.enabled&&(n.data.config.healthy??true)&&!effects.nodes.get(n.id)?.outage&&effects.nodes.get(n.id)?.capacityFactor!==0
- const usableEdge=(e:FlowEdge)=>!effects.edges.get(e.id)?.outage&&effects.edges.get(e.id)?.lossFactor!==0
+ const nodeAvailable=(n:FlowNode)=>!offline?.nodes.has(n.id)&&n.data.config.enabled&&(n.data.config.healthy??true)&&!effects.nodes.get(n.id)?.outage&&effects.nodes.get(n.id)?.capacityFactor!==0
+ const usableEdge=(e:FlowEdge)=>!offline?.edges.has(e.id)&&!effects.edges.get(e.id)?.outage&&effects.edges.get(e.id)?.lossFactor!==0
  const serviceMs=(n:FlowNode,b:Traffic)=>durationMs(n,b)+(effects.nodes.get(n.id)?.latencyMs??0)
  const trace=traceEndpointId&&m.workload.endpoints.some(ep=>ep.id===traceEndpointId)?{endpointId:traceEndpointId,startSec:clock,offered:0,completed:0,failed:0,backlog:0,events:[] as TraceEvent[],truncated:false}:undefined
  if(trace)r.trace=trace
@@ -89,7 +90,7 @@ export function simulate(m:Model, previous:SimulationState|Record<string,number>
   if(rate<=epsilon)return 0
   r.edgeAttempt[e.id]=(r.edgeAttempt[e.id]??0)+rate
   const effect=effects.edges.get(e.id)
-  const delivered=rate*(effect?.outage?0:effect?.lossFactor??1),lost=rate-delivered
+  const delivered=rate*(offline?.edges.has(e.id)||effect?.outage?0:effect?.lossFactor??1),lost=rate-delivered
   if(lost>epsilon){r.edgeDropped[e.id]=(r.edgeDropped[e.id]??0)+lost;r.edgeDroppedClasses[e.id]![b.id]=(r.edgeDroppedClasses[e.id]![b.id]??0)+lost;reject(e.source,r.node[e.source]!,503,lost,'edgeFault',trace?.endpointId===b.id?lost:0,e.id)}
   if(delivered<=epsilon)return 0
   const latency=e.data.networkMs+(effect?.latencyMs??0)
@@ -125,22 +126,26 @@ export function simulate(m:Model, previous:SimulationState|Record<string,number>
    if(last)last.count+=delivered;else list.push({count:delivered,until})
   }
   const strategy=c.strategy??'weightedRoundRobin'
+  const healthByClass=new Map<string,FlowEdge[]>()
   for(let i=0;i<steps;i++){
    const time=clock+i*step+step/2
    for(const e of eligible)lists.set(e.id,lists.get(e.id)!.filter(x=>x.until>time))
    for(const b of batches){
     const amount=b.rate*step
+    let choices=eligible
+    if(c.healthCheck&&c.deepHealthCheck){const key=b.id;let found=healthByClass.get(key);if(!found){found=eligible.filter(e=>dependencyHealthy(byId.get(e.target)!,b,byId,out,nodeAvailable,usableEdge));healthByClass.set(key,found)}choices=found}
+    if(!choices.length){reject(node.id,stats,503,amount/delta,'missingDependency',trace?.endpointId===b.id?amount/delta:0);continue}
     if(strategy==='leastConnections'){
      // In large workloads, distribute sub-batches; equal-load ties rotate via edge order.
-     const slices=Math.min(8,Math.max(1,eligible.length*2))
+     const slices=Math.min(8,Math.max(1,choices.length*2))
      for(let part=0;part<slices;part++){
-      const start=(i+part)%eligible.length;let chosen=eligible[start]!
-      for(let j=1;j<eligible.length;j++){const candidate=eligible[(start+j)%eligible.length]!;if(countAt(candidate.id,time)<countAt(chosen.id,time)-epsilon)chosen=candidate}
+      const start=(i+part)%choices.length;let chosen=choices[start]!
+      for(let j=1;j<choices.length;j++){const candidate=choices[(start+j)%choices.length]!;if(countAt(candidate.id,time)<countAt(chosen.id,time)-epsilon)chosen=candidate}
       addConnection(chosen,b,amount/slices,time)
      }
     }else{
-     const total=strategy==='roundRobin'?eligible.length:eligible.reduce((a,e)=>a+e.data.weight,0)
-     for(const e of eligible)addConnection(e,b,amount*(strategy==='roundRobin'?1:e.data.weight)/total,time)
+     const total=strategy==='roundRobin'?choices.length:choices.reduce((a,e)=>a+e.data.weight,0)
+     for(const e of choices)addConnection(e,b,amount*(strategy==='roundRobin'?1:e.data.weight)/total,time)
     }
    }
   }
@@ -182,7 +187,7 @@ export function simulate(m:Model, previous:SimulationState|Record<string,number>
   capacity=Math.max(0,capacity-replicationApplied)
   const processed=Math.min(available,capacity),excess=Math.max(0,available-processed)
   // A scheduled outage retains pre-existing messages (up to the declared queue max); new arrivals fail.
-  const preserveQueue=kind==='queue'&&configured&&!isEnabled&&!!effect
+  const preserveQueue=kind==='queue'&&configured&&!isEnabled&&(!!effect||!!offline?.nodes.has(n.id))
   const backlog=kind==='queue'?(isEnabled?Math.min(c.queueLimit,excess*delta):preserveQueue?Math.min(c.queueLimit,validPrevious):0):0
   const dropped=Math.max(0,excess-backlog/delta)
   const retained=backlog>epsilon?(preserveQueue?scale(queued,backlog/Math.max(epsilon,sum(queued))):scale(availableTraffic,backlog/Math.max(epsilon,available))):[]
@@ -202,7 +207,9 @@ export function simulate(m:Model, previous:SimulationState|Record<string,number>
   if(trace){trace.backlog+=selectedRetained;record('queue',n.id,selectedRetained/delta);record('process',n.id,selectedAdmitted,undefined,undefined,undefined,average(admitted.filter(b=>b.id===trace.endpointId),b=>serviceMs(n,b)+queueWait))}
   if(available>0&&health!=='ok'&&health!=='idle')r.advice.push({nodeId:n.id,code:!isEnabled||bottleneck==='fault'?'disabled':kind==='queue'?'queue':bottleneck==='memory'?'memory':bottleneck==='limit'?'limit':'scale'})
   const links=out.get(n.id)??[]
-  if(kind==='source'&&!links.length){r.advice.push({nodeId:n.id,code:'disconnected'});reject(n.id,stats,503,processed,'missingDependency',selectedAdmitted);continue}
+  if((kind==='source'||hasAppDependency(n)&&dependencyMode(n,links)==='required'||kind==='rateLimiter'||kind==='queue')&&!links.length){r.advice.push({nodeId:n.id,code:'disconnected'});reject(n.id,stats,503,processed,'missingDependency',selectedAdmitted);continue}
+  if(hasAppDependency(n)&&dependencyMode(n,links)==='local'){for(const b of admitted)finish(n.id,b);continue}
+  if(hasAppDependency(n)&&dependencyMode(n,links)==='optional'){const fallback=links.filter(e=>usableEdge(e)&&nodeAvailable(byId.get(e.target)!));for(const b of admitted)split(n.id,fallback,b);continue}
   if(kind==='gateway'){balance(n,links,admitted,stats);continue}
   if(kind==='circuitBreaker'){
    const config=c.breaker??defaultBreaker(),runtime:BreakerRuntime={...(prior?.breakers?.[n.id]??{phase:'closed',badTicks:0,openUntil:0,observedErrorPct:null})}
@@ -252,8 +259,9 @@ export function simulate(m:Model, previous:SimulationState|Record<string,number>
   }
   if(kind==='cache'||kind==='cdn'){
    for(const b of admitted){
-    split(n.id,links.filter(e=>e.data.route==='hit'),{...b,rate:b.rate*c.hitRate/100})
-    split(n.id,links.filter(e=>e.data.route==='miss'||e.data.route==='all'),{...b,rate:b.rate*(1-c.hitRate/100)})
+    const hitRate=readMethod(b.method)?c.hitRate/100:0,miss=b.rate*(1-hitRate),missLinks=links.filter(e=>e.data.route==='miss'||e.data.route==='all')
+    split(n.id,links.filter(e=>e.data.route==='hit'),{...b,rate:b.rate*hitRate})
+    if(missLinks.length)split(n.id,missLinks,{...b,rate:miss});else reject(n.id,stats,503,miss,'missingDependency',trace?.endpointId===b.id?miss:0)
    }
   }else for(const b of admitted)split(n.id,links,b)
  }

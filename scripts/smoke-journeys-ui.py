@@ -25,7 +25,7 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Plantillas de arquitectura',exact=True).click()
     library=page.locator('.example-dialog[open]')
     library.get_by_label('Buscar arquitectura o patrón…').fill('comercio electrónico')
-    card=library.locator('.example-card').filter(has_text='Comercio electrónico')
+    card=library.locator('.example-card').filter(has_text='Comercio electrónico · microservicios')
     expect(card).to_have_count(1)
     card.get_by_role('button',name='Importar plantilla').click()
     expect(page.locator('.component-node')).to_have_count(10)

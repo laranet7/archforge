@@ -28,7 +28,7 @@ import {examples,templateModel,exampleGroups,exampleGroupLabels,exampleIds} from
 import {reviewArchitecture} from './architecture-review.ts'
 import {es,en} from '../locales/dict.ts'
 test('all educational templates are runnable and retain their information identity in saved models',()=>{
- assert.equal(examples.length,19)
+ assert.equal(examples.length,20)
  assert.deepEqual(new Set(examples.map(e=>e.id)),new Set(exampleIds))
  for(const e of examples){const m=ingest(templateModel(e.id));assert.equal(m.exampleId,e.id);assert.equal(validate(m).length,0)}
  assert.throws(()=>ingest({...initial(),exampleId:'unsupported'}))

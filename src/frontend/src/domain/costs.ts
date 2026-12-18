@@ -12,7 +12,7 @@ export function estimate(model:Model){
 }
 export function infrastructure(model:Model):string{
  const m=ingest(model)
- const nodes=m.nodes.map(n=>({id:n.id,kind:n.data.kind,label:n.data.label,technology:n.data.technology,resources:n.data.config.inherit?m.resources:n.data.config.resources,capacityPolicy:{cpuMs:n.data.config.cpuMs,serviceMs:n.data.config.serviceMs,limitRps:n.data.config.limitRps,enabled:n.data.config.enabled},...(n.data.config.breaker?{breaker:n.data.config.breaker}:{}),...(n.data.config.replica?{replica:n.data.config.replica}:{}),...(n.data.config.shard?{shard:n.data.config.shard}:{})}))
+ const nodes=m.nodes.map(n=>({id:n.id,kind:n.data.kind,label:n.data.label,technology:n.data.technology,resources:n.data.config.inherit?m.resources:n.data.config.resources,capacityPolicy:{cpuMs:n.data.config.cpuMs,serviceMs:n.data.config.serviceMs,limitRps:n.data.config.limitRps,enabled:n.data.config.enabled,...(n.data.config.dependencyMode?{dependencyMode:n.data.config.dependencyMode}:{}),...(n.data.config.deepHealthCheck!==undefined?{deepHealthCheck:n.data.config.deepHealthCheck}:{})},...(n.data.config.breaker?{breaker:n.data.config.breaker}:{}),...(n.data.config.replica?{replica:n.data.config.replica}:{}),...(n.data.config.shard?{shard:n.data.config.shard}:{})}))
  return JSON.stringify({format:'archforge-infrastructure-plan-v1',draft:true,title:m.title,nodes,connections:m.edges.map(e=>({source:e.source,target:e.target,...e.data})),costEstimate:estimate(m),simulationFaults:m.faults??[]},null,2)
 }
 // JSON is valid YAML and Compose accepts it. Use generated service identifiers only;

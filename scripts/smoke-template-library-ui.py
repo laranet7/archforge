@@ -26,7 +26,7 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Plantillas de arquitectura',exact=True).click()
     library=page.locator('.example-dialog[open]')
     expect(library.get_by_role('heading',name='Biblioteca de arquitecturas')).to_be_visible()
-    expect(library.locator('.example-card')).to_have_count(19)
+    expect(library.locator('.example-card')).to_have_count(20)
     library.get_by_role('button',name='Fundamentos',exact=False).click()
     expect(library.locator('.example-card')).to_have_count(5)
     page.screenshot(path=str(out/'library.png'))
@@ -99,7 +99,7 @@ with sync_playwright() as p:
     expect(page.locator('.component-node')).to_have_count(6)
     assert not native,native
     assert not errors,errors
-    print('PASS desktop 250px header, zoom, 19 templates, categories, search, conceptual details, import isolation, custom confirmation cancel/confirm')
+    print('PASS desktop 250px header, zoom, 20 templates, categories, search, conceptual details, import isolation, custom confirmation cancel/confirm')
     mobile=browser.new_page(viewport={'width':390,'height':844},device_scale_factor=1,is_mobile=True,has_touch=True)
     mobile.goto('http://127.0.0.1:5173/')
     mobile.get_by_role('button',name='Cambiar idioma').click()

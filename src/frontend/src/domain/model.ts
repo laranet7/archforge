@@ -7,14 +7,15 @@ export interface Endpoint { id: string; method: string; path: string; weight: nu
 export interface Workload { users: number; interactions: number; endpoints: Endpoint[] }
 export type BalanceStrategy = 'roundRobin'|'weightedRoundRobin'|'leastConnections'
 export type RateScope = 'global'|'client'
+export type DependencyMode='required'|'optional'|'local'
 export interface Config {
   inherit: boolean; resources: Resources; cpuMs: number; serviceMs: number; baseMb: number;
-  requestMb: number; limitRps: number; hitRate: number; queueLimit: number; enabled: boolean; healthy:boolean; healthCheck:boolean; strategy:BalanceStrategy; authRequired:boolean; policyRps:number; rateScope:RateScope; calibration?:Calibration; breaker?:BreakerConfig; replica?:ReplicaConfig; shard?:ShardConfig;
+  requestMb: number; limitRps: number; hitRate: number; queueLimit: number; enabled: boolean; healthy:boolean; healthCheck:boolean; strategy:BalanceStrategy; authRequired:boolean; policyRps:number; rateScope:RateScope; dependencyMode?:DependencyMode; deepHealthCheck?:boolean; calibration?:Calibration; breaker?:BreakerConfig; replica?:ReplicaConfig; shard?:ShardConfig;
 }
 export interface FlowNode { id: string; type: 'component'; position: { x: number; y: number }; data: { kind: Kind; label: string; technology: string; config: Config } }
 export type Route = 'all'|'hit'|'miss'
 export interface FlowEdge { id: string; type: 'traffic'; source: string; target: string; data: { weight: number; route: Route; networkMs: number; method:string; path:string; fallback:boolean; replicaRole?:'primary'|'replica'; lagMs?:number; shardIndex?:number } }
-export const exampleIds=['web','gateway','gatewayChain','failover','breaker','replicas','shards','monolith','layered','hexagonal','clean','modularMonolith','microservices','ecommerceMicroservices','eventDriven','cqrs','cacheAside','cdnStatic','rateLimited'] as const
+export const exampleIds=['web','gateway','gatewayChain','failover','breaker','replicas','shards','monolith','layered','hexagonal','clean','modularMonolith','microservices','ecommerceMicroservices','ecommerceCheckout','eventDriven','cqrs','cacheAside','cdnStatic','rateLimited'] as const
 export type ExampleId=typeof exampleIds[number]
 export interface Model { version: 1; title: string; resources: Resources; workload: Workload; nodes: FlowNode[]; edges: FlowEdge[]; templates?:Template[]; costs?:CostSettings; faults?:FaultEvent[]; exampleId?:ExampleId }
 export interface Entry { kind: Kind; label: string; technology: string; icon: string; color: string; cpu: number; service: number; base: number; limit: number }
@@ -54,10 +55,11 @@ const resources = (r:any) => !!r && number(r.cores,1,256) && number(r.memoryMb,1
 function validConfig(c:Config):boolean{
   if(!c||typeof c.inherit!=='boolean'||typeof c.enabled!=='boolean'||!resources(c.resources)||!number(c.cpuMs,0,60000)||!number(c.serviceMs,0,600000)||!number(c.baseMb,0,1048576)||!number(c.requestMb,0,1048576)||!number(c.limitRps,0,1000000000)||!number(c.hitRate,0,100)||!number(c.queueLimit,0,1000000000)) return false
   if((c.healthy!==undefined&&typeof c.healthy!=='boolean')||(c.healthCheck!==undefined&&typeof c.healthCheck!=='boolean')||(c.strategy!==undefined&&!['roundRobin','weightedRoundRobin','leastConnections'].includes(c.strategy))||(c.authRequired!==undefined&&typeof c.authRequired!=='boolean')||(c.policyRps!==undefined&&!number(c.policyRps,0,1000000000))||(c.rateScope!==undefined&&!['global','client'].includes(c.rateScope)))return false
+ if((c.dependencyMode!==undefined&&!['required','optional','local'].includes(c.dependencyMode))||(c.deepHealthCheck!==undefined&&typeof c.deepHealthCheck!=='boolean'))return false
  return (c.calibration===undefined||validCalibration(c.calibration))&&(c.breaker===undefined||validBreaker(c.breaker))&&(c.replica===undefined||validReplica(c.replica))&&(c.shard===undefined||validShard(c.shard))
 }
 function cleanConfig(c:Config,kind:Kind):Config{
- return {inherit:c.inherit,enabled:c.enabled,resources:{cores:c.resources.cores,memoryMb:c.resources.memoryMb,os:c.resources.os},cpuMs:c.cpuMs,serviceMs:c.serviceMs,baseMb:c.baseMb,requestMb:c.requestMb,limitRps:c.limitRps,hitRate:c.hitRate,queueLimit:c.queueLimit,healthy:c.healthy??true,healthCheck:c.healthCheck??true,strategy:c.strategy??'weightedRoundRobin',authRequired:c.authRequired??false,policyRps:c.policyRps??0,rateScope:c.rateScope??'global',...(c.calibration?{calibration:cleanCalibration(c.calibration)}:{}),...(kind==='circuitBreaker'?{breaker:cleanBreaker(c.breaker??defaultBreaker())}:{}),...(kind==='replicaRouter'?{replica:cleanReplica(c.replica??defaultReplica())}:{}),...(kind==='shardRouter'?{shard:cleanShard(c.shard??defaultShard())}:{})}
+ return {inherit:c.inherit,enabled:c.enabled,resources:{cores:c.resources.cores,memoryMb:c.resources.memoryMb,os:c.resources.os},cpuMs:c.cpuMs,serviceMs:c.serviceMs,baseMb:c.baseMb,requestMb:c.requestMb,limitRps:c.limitRps,hitRate:c.hitRate,queueLimit:c.queueLimit,healthy:c.healthy??true,healthCheck:c.healthCheck??true,strategy:c.strategy??'weightedRoundRobin',authRequired:c.authRequired??false,policyRps:c.policyRps??0,rateScope:c.rateScope??'global',...(c.dependencyMode?{dependencyMode:c.dependencyMode}:{}),...(c.deepHealthCheck!==undefined?{deepHealthCheck:c.deepHealthCheck}:{}),...(c.calibration?{calibration:cleanCalibration(c.calibration)}:{}),...(kind==='circuitBreaker'?{breaker:cleanBreaker(c.breaker??defaultBreaker())}:{}),...(kind==='replicaRouter'?{replica:cleanReplica(c.replica??defaultReplica())}:{}),...(kind==='shardRouter'?{shard:cleanShard(c.shard??defaultShard())}:{})}
 }
 export function validate(m:unknown,allowDraft=false): string[] {
  const x=m as Model
@@ -109,17 +111,32 @@ export function topological(m:Model): FlowNode[]|null {
  for(let i=0;i<ready.length;i++){const n=ready[i]!;order.push(n);for(const id of out.get(n.id)??[]){const d=degree.get(id)!-1;degree.set(id,d);if(d===0)ready.push(m.nodes.find(n=>n.id===id)!)}}
  return order.length===m.nodes.length?order:null
 }
+
+export const hasAppDependency=(n:FlowNode)=>n.data.kind==='api'||n.data.kind==='worker'
+export function dependencyMode(n:FlowNode,links:readonly FlowEdge[]):DependencyMode {
+ return hasAppDependency(n)?n.data.config.dependencyMode??(links.some(e=>e.source===n.id)?'required':'local'):'required'
+}
+// Capture intent BEFORE removing a dependency; an absent legacy history cannot be reconstructed.
+const templateRequired:Partial<Record<ExampleId,readonly string[]>>={
+ web:['api1','api2'],gateway:['orders','prod-1','prod-2'],gatewayChain:['api-a','api-b'],failover:['api-a','api-b'],breaker:['api'],microservices:['products','orders'],ecommerceMicroservices:['auth','catalog','cart','orders'],ecommerceCheckout:['web','auth','catalog','cart','orders','inventory','payment'],
+ monolith:['app'],layered:['app'],hexagonal:['app'],clean:['app'],modularMonolith:['app'],eventDriven:['producer','consumer'],cqrs:['query','command'],cacheAside:['app'],rateLimited:['app']
+}
+function withDependencyIntent(n:FlowNode,edges:readonly FlowEdge[],example?:ExampleId):FlowNode{
+ if(!hasAppDependency(n)||n.data.config.dependencyMode!==undefined)return n
+ return {...n,data:{...n.data,config:{...n.data.config,dependencyMode:example&&templateRequired[example]?.includes(n.id)?'required':dependencyMode(n,edges)}}}
+}
+
 // Removing graph elements also removes their incident edges and scheduled faults.
 export function removeGraphElements(model:Model,nodeIds:readonly string[],edgeIds:readonly string[]):Model{
  const nodes=new Set(nodeIds),edges=new Set(edgeIds)
  for(const e of model.edges)if(nodes.has(e.source)||nodes.has(e.target))edges.add(e.id)
- return {...model,nodes:model.nodes.filter(n=>!nodes.has(n.id)),edges:model.edges.filter(e=>!edges.has(e.id)),...(model.faults?{faults:model.faults.filter(f=>f.targetType==='node'?!nodes.has(f.targetId):!edges.has(f.targetId))}:{})}
+ return {...model,nodes:model.nodes.filter(n=>!nodes.has(n.id)).map(n=>withDependencyIntent(n,model.edges,model.exampleId)),edges:model.edges.filter(e=>!edges.has(e.id)),...(model.faults?{faults:model.faults.filter(f=>f.targetType==='node'?!nodes.has(f.targetId):!edges.has(f.targetId))}:{})}
 }
 export function ingest(raw: unknown):Model {
  const issues=validate(raw,true); if(issues.length)throw new Error(issues[0])
  const x=raw as Model
  // Pick known fields rather than keeping untrusted VueFlow options (e.g. CSS, HTML, handlers).
- return {version:1,title:x.title,resources:{cores:x.resources.cores,memoryMb:x.resources.memoryMb,os:x.resources.os},workload:{users:x.workload.users,interactions:x.workload.interactions,endpoints:x.workload.endpoints.map(e=>({id:e.id,method:e.method,path:e.path,weight:e.weight,calls:e.calls,complexity:e.complexity,client:e.client??'Web',credentialsPct:e.credentialsPct??100,durationFactor:e.durationFactor??1,...(e.shardKey!==undefined?{shardKey:e.shardKey}:{})}))},nodes:x.nodes.map(n=>({id:n.id,type:'component',position:{x:n.position.x,y:n.position.y},data:{kind:n.data.kind,label:n.data.label,technology:n.data.technology,config:cleanConfig(n.data.config,n.data.kind)}})),edges:x.edges.map(e=>({id:e.id,type:'traffic',source:e.source,target:e.target,data:{weight:e.data.weight,route:e.data.route,networkMs:e.data.networkMs,method:e.data.method??'*',path:e.data.path??'*',fallback:e.data.fallback??false,...(e.data.replicaRole!==undefined?{replicaRole:e.data.replicaRole}:{}),...(e.data.lagMs!==undefined?{lagMs:e.data.lagMs}:{}),...(e.data.shardIndex!==undefined?{shardIndex:e.data.shardIndex}:{})}})),...(x.templates?{templates:x.templates.map(item=>({id:item.id,name:item.name,kind:item.kind,technology:item.technology,config:cleanConfig(item.config,item.kind)}))}:{}),...(x.costs?{costs:cleanCosts(x.costs)}:{}),...(x.faults?{faults:x.faults.map(cleanFault)}:{}),...(x.exampleId?{exampleId:x.exampleId}:{})}
+ return {version:1,title:x.title,resources:{cores:x.resources.cores,memoryMb:x.resources.memoryMb,os:x.resources.os},workload:{users:x.workload.users,interactions:x.workload.interactions,endpoints:x.workload.endpoints.map(e=>({id:e.id,method:e.method,path:e.path,weight:e.weight,calls:e.calls,complexity:e.complexity,client:e.client??'Web',credentialsPct:e.credentialsPct??100,durationFactor:e.durationFactor??1,...(e.shardKey!==undefined?{shardKey:e.shardKey}:{})}))},nodes:x.nodes.map(n=>({id:n.id,type:'component',position:{x:n.position.x,y:n.position.y},data:{kind:n.data.kind,label:n.data.label,technology:n.data.technology,config:cleanConfig(withDependencyIntent(n,x.edges,x.exampleId).data.config,n.data.kind)}})),edges:x.edges.map(e=>({id:e.id,type:'traffic',source:e.source,target:e.target,data:{weight:e.data.weight,route:e.data.route,networkMs:e.data.networkMs,method:e.data.method??'*',path:e.data.path??'*',fallback:e.data.fallback??false,...(e.data.replicaRole!==undefined?{replicaRole:e.data.replicaRole}:{}),...(e.data.lagMs!==undefined?{lagMs:e.data.lagMs}:{}),...(e.data.shardIndex!==undefined?{shardIndex:e.data.shardIndex}:{})}})),...(x.templates?{templates:x.templates.map(item=>({id:item.id,name:item.name,kind:item.kind,technology:item.technology,config:cleanConfig(item.config,item.kind)}))}:{}),...(x.costs?{costs:cleanCosts(x.costs)}:{}),...(x.faults?{faults:x.faults.map(cleanFault)}:{}),...(x.exampleId?{exampleId:x.exampleId}:{})}
 }
 // Reproducible example: two routes, independent API groups, synthetic invalid credentials.
 export function gatewayExample():Model{

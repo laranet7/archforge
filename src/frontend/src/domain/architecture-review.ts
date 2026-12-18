@@ -1,4 +1,4 @@
-import type {Model} from './model.ts'
+import {dependencyMode,hasAppDependency,type Model} from './model.ts'
 import type {Key} from '../locales/dict'
 export interface Finding {nodeId:string;code:Key;severity:'review'|'warning'}
 /** Structural advisory only. Misconfigured policies can be intentionally simulated. */
@@ -10,6 +10,7 @@ export function reviewArchitecture(m:Model):Finding[]{
   const edges=m.edges.filter(e=>e.source===n.id),targets=new Set(edges.map(e=>e.target)),kind=n.data.kind
   const add=(code:Key,severity:Finding['severity']='review')=>out.push({nodeId:n.id,code,severity})
   if(source&&n.id!==source.id&&!reached.has(n.id))add('ruleUnreachable','warning')
+  if(hasAppDependency(n)&&dependencyMode(n,edges)==='required'&&!edges.length)add('ruleRequiredDependency','warning')
   if(kind==='gateway'&&targets.size<2)add(targets.size===0?'ruleBalancerMissing':'ruleBalancerSingle')
   if(kind==='apiGateway'&&!targets.size)add('ruleGatewayMissing','warning')
   if(kind==='circuitBreaker'&&targets.size!==1)add('ruleBreakerTarget','warning')

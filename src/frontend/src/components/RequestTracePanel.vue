@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IncidentHistory from './IncidentHistory.vue'
 import {computed,inject} from 'vue'
 import type {RequestLab} from '../domain/use-request-lab'
 import type {Model} from '../domain/model'
@@ -12,6 +13,7 @@ const spanLabel=(edgeId:string,reverse:boolean)=>{const e=edgeLabels.value.get(e
 const traceDuration=computed(()=>trace.value?Math.max(1,trace.value.spans.reduce((max,s)=>Math.max(max,s.end),trace.value.end)-trace.value.start):1)
 const summaryRelevant=computed(()=>props.model.nodes.some(n=>['cache','cdn','queue'].includes(n.data.kind)))
 const fmt=(n:number)=>Number(n.toFixed(2)).toLocaleString()
+const statFmt=(n:number|null|undefined)=>n==null?'—':fmt(n)
 const stats=computed(()=>report.value?.metrics)
 const authenticatedNow=computed(()=>sessionTraces.value.filter(tr=>tr.end<=clock.value).sort((a,b)=>a.end-b.end||a.id-b.id).at(-1)?.authenticatedAfter??false)
 const visibleRequests=computed(()=>session.value?sessionTraces.value:report.value?.traces??[])
@@ -20,6 +22,10 @@ const visibleRequests=computed(()=>session.value?sessionTraces.value:report.valu
  <section class="request-trace-panel">
   <p v-if="!report" class="request-hint">{{t('requestTraceEmpty')}}</p>
   <template v-else>
+   <section class="request-metrics-detail"><h3>{{t('detailsMetrics')}}</h3><div class="stat-line"><span>{{t('requestSuccess')}}</span><strong class="good">{{report.metrics.success}} / {{report.metrics.total}}</strong></div><div class="stat-line"><span>{{t('requestErrors')}}</span><strong :class="{bad:report.metrics.failed}">{{report.metrics.failed}} ({{report.metrics.timeouts}} {{t('requestTimeouts')}})</strong></div><div v-if="report.live" class="stat-line"><span>{{t('pendingRequests')}}</span><strong>{{report.metrics.pending}}</strong></div><div v-for="key in (['p50','p95','p99'] as const)" :key="key" class="stat-line"><span>{{key}}</span><strong>{{statFmt(report.metrics[key])}} ms</strong></div><div class="stat-line"><span>{{t('requestThroughput')}}</span><strong>{{fmt(report.metrics.throughput)}} req/s</strong></div><template v-if="report.metrics.journey"><h3>{{t('journeyMode')}}</h3><div class="stat-line"><span>{{t('journeyCompleted')}}</span><strong>{{report.metrics.journey.success}} / {{report.metrics.journey.users}}</strong></div><div class="stat-line"><span>{{t('journeyFailed')}}</span><strong>{{report.metrics.journey.failed}}</strong></div><div class="stat-line"><span>{{t('journeySkipped')}}</span><strong>{{report.metrics.journey.skipped}}</strong></div><div class="stat-line"><span>{{t('journeyP95')}}</span><strong>{{statFmt(report.metrics.journey.p95)}} ms</strong></div></template></section>
+   <IncidentHistory :rows="report.incidents??[]" :model="model" :clock="clock"/>
+   <div v-if="report.live&&report.metrics.journey" class="journey-session-summary"><div v-for="p in report.metrics.journey.profiles" :key="p.name" class="stat-line"><span>{{p.name}}</span><strong>{{p.success}} / {{p.users}} <small v-if="p.failed" class="bad">· {{p.failed}} {{t('requestErrors')}}</small></strong></div></div><p v-if="report.live" class="request-hint">{{t('liveTraceHint')}}</p>
+   <template v-else>
    <template v-if="report.sessions">
     <label class="request-field">{{t('journeySession')}} <select :value="selectedSession" :aria-label="t('journeySession')" @change="lab.focusSession(Number(($event.target as HTMLSelectElement).value))"><option :value="0">{{t('journeyAllSessions')}}</option><option v-for="u in report.sessions" :key="u.id" :value="u.id">#{{u.id}} · {{u.profile}} · {{u.success?'✓':'✕'}}</option></select></label>
     <div v-if="session" class="journey-session-summary">
@@ -45,7 +51,8 @@ const visibleRequests=computed(()=>session.value?sessionTraces.value:report.valu
      </button>
     </div>
    </template>
-   <p class="request-hint">{{t('requestMetricsHint')}}</p>
+   </template>
+   <p v-if="!report.live" class="request-hint">{{t('requestMetricsHint')}}</p>
   </template>
  </section>
 </template>

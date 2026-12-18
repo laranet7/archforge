@@ -31,9 +31,10 @@ export function defaultJourneys(endpoints:Endpoint[],names={explorers:"Explorers
  if(isCommerceJourney(endpoints)){
   const step=(method:string,path:string,auth:JourneyAuth,waitMs:number):JourneyStep=>({...newJourneyStep(find(endpoints,method,path)!.id),auth,waitMs})
   const login=step('POST','/api/auth/login','login',0),catalog=step('GET','/api/products','required',250),cart=step('POST','/api/cart','required',500),order=step('POST','/api/orders','required',500)
+  const inventory=find(endpoints,'POST','/api/inventory/reservations'),payment=find(endpoints,'POST','/api/payments'),purchase=[...(inventory?[step('POST','/api/inventory/reservations','required',250)]:[]),order,...(payment?[step('POST','/api/payments','required',250)]:[])]
   const detail=find(endpoints,'GET','/api/products/15'),browse=detail?[login,catalog,step('GET','/api/products/15','required',250)]:[login,catalog]
   // Independent copies: editing one profile must not mutate another.
-  return [{name:names.explorers,users:60,steps:browse},{name:names.cart,users:30,steps:[...browse,cart]},{name:names.buyers,users:10,steps:[...browse,cart,order]}].map(p=>({...p,steps:p.steps.map(s=>({...s}))}))
+  return [{name:names.explorers,users:60,steps:browse},{name:names.cart,users:30,steps:[...browse,cart]},{name:names.buyers,users:10,steps:[...browse,cart,...purchase]}].map(p=>({...p,steps:p.steps.map(s=>({...s}))}))
  }
  return endpoints.length?[{name:names.generic,users:1,steps:[newJourneyStep(endpoints[0]!.id)]}]:[]
 }
