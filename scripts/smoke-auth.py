@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Integration test against an explicitly disposable Compose database. Never run on real workspaces."""
 import argparse
+import copy
 import http.cookiejar
 import json
 import os
@@ -58,10 +59,34 @@ def main():
     assert call(base,member,'/api/workspace')==right
     call(base,member,'/api/workspace','PUT',{'version':999},expected=400)
     assert call(base,member,'/api/workspace')==right
+    # New resilience fields survive round-trip, while an invalid schedule cannot overwrite the workspace.
+    resilient=copy.deepcopy(right);model=resilient['projects'][0]['scenarios'][0]['model']
+    for nid,kind,policy in (
+        ('breaker','circuitBreaker',{'breaker':{'thresholdPct':50,'badTicks':2,'cooldownSec':4,'probeRps':30}}),
+        ('router','replicaRouter',{'replica':{'readFallback':True,'maxLagMs':500,'replayFactor':1}}),
+        ('db','database',{}),('replica','database',{}),
+    ):
+        node=copy.deepcopy(model['nodes'][0]);node['id']=nid;node['data'].update(kind=kind,label=nid,technology=kind)
+        node['data']['config'].update(policy);model['nodes'].append(node)
+    for source,target,policy in (
+        ('source','breaker',{}),('breaker','router',{}),
+        ('router','db',{'replicaRole':'primary'}),('router','replica',{'replicaRole':'replica','lagMs':50}),
+    ):
+        model['edges'].append({'id':source+'-'+target,'source':source,'target':target,'type':'traffic',
+            'data':{'weight':1,'networkMs':1,**policy}})
+    model['faults']=[{'id':'db-outage','targetType':'node','targetId':'db','kind':'outage','startSec':4,'durationSec':9,'value':100}]
+    call(base,member,'/api/workspace','PUT',resilient,expected=204)
+    assert call(base,member,'/api/workspace')==resilient
+    broken=copy.deepcopy(resilient);broken['projects'][0]['scenarios'][0]['model']['faults'][0]['targetId']='missing'
+    call(base,member,'/api/workspace','PUT',broken,expected=400)
+    broken=copy.deepcopy(resilient);broken['projects'][0]['scenarios'][0]['model']['nodes'][1]['data']['config']['breaker']['probeRps']=0
+    call(base,member,'/api/workspace','PUT',broken,expected=400)
+    assert call(base,member,'/api/workspace')==resilient
+    assert call(base,admin,'/api/workspace')==left
     call(base,admin,'/api/accounts/'+created['id']+'/enabled','PUT',{'enabled':False},expected=204)
     call(base,member,'/api/workspace',expected=401)
     call(base,member,'/api/auth/login','POST',{'username':name,'password':pw},expected=401)
     call(base,admin,'/api/auth/logout','POST',expected=204)
     call(base,admin,'/api/workspace',expected=401)
-    print('PASS: anonymous, CSRF, role checks, per-owner storage, bad import, revocation and logout')
+    print('PASS: anonymous, CSRF, role checks, per-owner storage, bad import, resilience round-trip and invalid schedule, revocation and logout')
 if __name__=='__main__':main()

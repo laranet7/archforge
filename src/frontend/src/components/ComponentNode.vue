@@ -3,14 +3,14 @@ import {computed,inject} from 'vue'
 import {Handle, Position, type NodeProps} from '@vue-flow/core'
 import type {FlowNode} from '../domain/model'
 import {entry} from '../domain/model'
-import {liveKey,translationKey} from './context'
+import {liveKey,translationKey,visualKey} from './context'
 const props=defineProps<NodeProps<FlowNode['data']>>()
-const live=inject(liveKey)!,t=inject(translationKey)!
+const live=inject(liveKey)!,t=inject(translationKey)!,visual=inject(visualKey)!
 const cat=computed(()=>entry(props.data.kind)),m=computed(()=>live.value.node[props.id])
 const n=(v:number)=>Number.isFinite(v)?Math.round(v).toLocaleString():'∞'
 </script>
 <template>
-  <div class="component-node" :class="[m?.health??'idle',{selected}]" :style="{'--node-accent':cat.color}">
+  <div class="component-node" :class="[m?.health??'idle',{selected,'fault-active':!!m?.faultIds.length,'trace-focused':visual.traceId&&visual.traceNodes.has(id),'trace-dim':visual.traceId&&!visual.traceNodes.has(id)&&!visual.impactNodes.has(id),'impact-focused':visual.impactNodes.has(id)}]" :style="{'--node-accent':cat.color}">
     <Handle v-if="data.kind!=='source'" type="target" :position="Position.Left"/>
     <div class="node-head">
       <div class="node-icon"><UIcon :name="cat.icon"/></div><div class="node-text"><strong>{{data.label}}</strong><small>{{data.technology}}</small></div>
@@ -19,6 +19,9 @@ const n=(v:number)=>Number.isFinite(v)?Math.round(v).toLocaleString():'∞'
     <div class="node-rate"><span>{{t('incoming')}}</span><strong>{{n(m?.incoming??0)}} <small>RPS</small></strong></div>
     <div v-if="!['source','sink'].includes(data.kind)" class="node-usage"><div><span>CPU</span><span>{{n(m?.cpu??0)}}%</span></div><div class="meter"><i :style="{width:Math.min(100,m?.cpu??0)+'%'}"/></div></div>
     <div v-else class="node-usage"><span>{{t('processed')}} · {{n(m?.processed??0)}} RPS</span></div>
+    <div v-if="m?.faultIds.length" class="node-fault"><UIcon name="i-lucide-alert-triangle"/> {{t('faultActive')}}</div>
+    <div v-if="m?.breakerPhase" class="node-breaker" :class="'breaker-'+m.breakerPhase">{{t('breakerState')}} · {{t(m.breakerPhase)}}</div>
+    <div v-if="m&&m.replicationDemand>0" class="node-extra">{{t('replayApplied')}} · {{n(m.replicationApplied)}}</div>
     <div v-if="m&&m.activeConnections>0" class="node-extra">{{t('activeConnections')}} · {{n(m.activeConnections)}}</div>
     <div v-if="m&&m.dropped>0" class="node-codes"><span v-for="code in ([401,404,429,503] as const).filter(c=>m?.status[c])" :key="code" :class="'http-'+code">{{code}} {{n(m.status[code])}}</span></div>
     <Handle v-if="data.kind!=='sink' " type="source" :position="Position.Right"/>

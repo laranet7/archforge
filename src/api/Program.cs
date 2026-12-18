@@ -116,6 +116,17 @@ internal static class WorkspaceDocument
     static bool Number(JsonElement e, string field, double min, double max) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Number &&
         value.TryGetDouble(out var n) && double.IsFinite(n) && n >= min && n <= max;
+    static bool Integer(JsonElement e, string field, int min, int max) =>
+        Number(e, field, min, max) && e.GetProperty(field).TryGetInt32(out _);
+    static bool Boolean(JsonElement e, string field) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(field, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False;
+    static bool ResilienceConfig(JsonElement config) =>
+        (!config.TryGetProperty("breaker", out var breaker) || breaker.ValueKind == JsonValueKind.Object &&
+            Number(breaker, "thresholdPct", 1, 100) && Integer(breaker, "badTicks", 1, 20) &&
+            Integer(breaker, "cooldownSec", 1, 120) && Number(breaker, "probeRps", .01, 1000000)) &&
+        (!config.TryGetProperty("replica", out var replica) || replica.ValueKind == JsonValueKind.Object &&
+            Boolean(replica, "readFallback") && Number(replica, "maxLagMs", 0, 600000) && Number(replica, "replayFactor", 0, 10)) &&
+        (!config.TryGetProperty("shard", out var shard) || shard.ValueKind == JsonValueKind.Object && Integer(shard, "count", 1, 32));
     static bool Resources(JsonElement e) =>
         Number(e, "cores", 1, 256) && Number(e, "memoryMb", 128, 1048576) && Text(e, "os", out _);
     static bool Graph(JsonElement container)
@@ -131,7 +142,8 @@ internal static class WorkspaceDocument
         foreach (var ep in endpoints.EnumerateArray())
             if (!Text(ep, "id", out var eid) || !endpointIds.Add(eid) || !Text(ep, "method", out _) ||
                 !ep.TryGetProperty("path", out var route) || route.ValueKind != JsonValueKind.String || route.GetString() is not { Length: > 0 and <= 200 } ||
-                !Number(ep, "weight", 0, 10000) || !Number(ep, "calls", 1, 1000) || !Number(ep, "complexity", .01, 1000)) return false;
+                !Number(ep, "weight", 0, 10000) || !Number(ep, "calls", 1, 1000) || !Number(ep, "complexity", .01, 1000) ||
+                (ep.TryGetProperty("shardKey", out var key) && (key.ValueKind != JsonValueKind.String || key.GetString() is not { Length: <= 120 }))) return false;
         var nodeIds = new HashSet<string>(StringComparer.Ordinal);
         var sourceCount = 0;
         foreach (var node in nodes.EnumerateArray())
@@ -144,8 +156,8 @@ internal static class WorkspaceDocument
                 !Number(config, "cpuMs", 0, 60000) || !Number(config, "serviceMs", 0, 600000) ||
                 !Number(config, "baseMb", 0, 1048576) || !Number(config, "requestMb", 0, 1048576) ||
                 !Number(config, "limitRps", 0, 1000000000) || !Number(config, "hitRate", 0, 100) ||
-                !Number(config, "queueLimit", 0, 1000000000)) return false;
-            if (kind is not ("source" or "gateway" or "apiGateway" or "rateLimiter" or "api" or "cache" or "database" or "queue" or "worker" or "cdn" or "storage" or "sink")) return false;
+                !Number(config, "queueLimit", 0, 1000000000) || !ResilienceConfig(config)) return false;
+            if (kind is not ("source" or "gateway" or "apiGateway" or "rateLimiter" or "api" or "cache" or "database" or "queue" or "worker" or "cdn" or "storage" or "circuitBreaker" or "replicaRouter" or "shardRouter" or "sink")) return false;
             if (kind == "source") sourceCount++;
         }
         if (sourceCount != 1) return false;
@@ -154,7 +166,23 @@ internal static class WorkspaceDocument
             if (!Text(edge, "id", out var id) || !edgeIds.Add(id) || !Text(edge, "type", out var edgeType) || edgeType != "traffic" ||
                 !Text(edge, "source", out var source) || !nodeIds.Contains(source) || !Text(edge, "target", out var target) ||
                 !nodeIds.Contains(target) || source == target || !Object(edge, "data", out var data) ||
-                !Number(data, "weight", .01, 10000) || !Number(data, "networkMs", 0, 600000)) return false;
+                !Number(data, "weight", .01, 10000) || !Number(data, "networkMs", 0, 600000) ||
+                (data.TryGetProperty("replicaRole", out var role) && (role.ValueKind != JsonValueKind.String || role.GetString() is not ("primary" or "replica"))) ||
+                (data.TryGetProperty("lagMs", out _) && !Number(data, "lagMs", 0, 600000)) ||
+                (data.TryGetProperty("shardIndex", out _) && !Integer(data, "shardIndex", 0, 31))) return false;
+        if (model.TryGetProperty("faults", out var faults))
+        {
+            if (faults.ValueKind != JsonValueKind.Array || faults.GetArrayLength() > 32) return false;
+            var faultIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var fault in faults.EnumerateArray())
+                if (!Text(fault, "id", out var faultId) || !faultIds.Add(faultId) ||
+                    !Text(fault, "targetType", out var targetType) || targetType is not ("node" or "edge") ||
+                    !Text(fault, "targetId", out var targetId) || !(targetType == "node" ? nodeIds : edgeIds).Contains(targetId) ||
+                    !Text(fault, "kind", out var faultKind) || faultKind is not ("outage" or "capacity" or "latency" or "loss") ||
+                    (faultKind == "capacity" && targetType != "node") || (faultKind == "loss" && targetType != "edge") ||
+                    !Integer(fault, "startSec", 0, 119) || !Integer(fault, "durationSec", 1, 120) ||
+                    !Number(fault, "value", 0, faultKind == "latency" ? 600000 : 100)) return false;
+        }
         return true;
     }
     public static bool IsValid(JsonElement root)

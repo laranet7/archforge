@@ -1,0 +1,2 @@
+# 00007 — Resiliencia y distribución de datos
+PO autorizó 00007 y 00008. Añadir fallos programados de nodos/enlaces, degradación de capacidad, latencia, pérdida de tráfico, circuit breaker con estado temporal, routing primario/réplicas con lag supuesto y sharding por clave. Comparar escenario con y sin fallos bajo idéntica carga y preservar diseño original. Modelo agregado, no infraestructura real, no modificación de servicios externos.

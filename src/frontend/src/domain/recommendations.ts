@@ -18,7 +18,7 @@ export function analyze(model:Model):Analysis{
   if(s.status[401]>0)add(n,s,'reviewAuth')
   if(s.status[404]>0)add(n,s,'reviewRoutes')
   if(s.status[429]>0)add(n,s,'reviewQuota')
-  if(!c.enabled||!c.healthy||(n.data.kind==='gateway'&&s.status[503]>0&&s.processed>=s.incoming)){if(s.incoming>0)add(n,s,'reviewHealth');continue}
+  if(!c.enabled||!c.healthy||s.faultIds.length||(['gateway','circuitBreaker','replicaRouter','shardRouter'].includes(n.data.kind)&&s.status[503]>0&&s.processed>=s.incoming)){if(s.incoming>0)add(n,s,'reviewHealth');continue}
   if(s.health!=='warning'&&s.health!=='critical')continue
   if(n.data.kind==='queue'){add(n,s,'reviewQueue');continue}
   if(s.bottleneck==='cpu'){

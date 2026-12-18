@@ -1,0 +1,2 @@
+# 00008 — Laboratorios animados, trazabilidad y vista técnica
+Biblioteca de ejemplos originales de resiliencia, breaker, replicación y sharding; abrirlos como escenarios independientes. Controles paso/reproducción/velocidad, timeline de fallos con métricas, filtro de clase de tráfico y trazas agregadas vinculadas al canvas, resaltado de impacto estructural con evidencia. Vista técnica de configuración de nodos/aristas y plan descargable, sin emitir configuración de producción ni ejecutar scripts.

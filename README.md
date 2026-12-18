@@ -82,3 +82,18 @@ En **Mis componentes**, guarda un nodo configurado como plantilla (máximo 20 po
 - **Exportar plan JSON**: inventario, recursos, topología, políticas de capacidad y supuestos de costo. **Compose borrador**: JSON válido como YAML, servicios con identificadores seguros, imágenes placeholder no válidas y perfiles `review-only`; sin puertos, credenciales, volúmenes ni dependencias de arranque inventadas. Completa y revisa antes de desplegar. ArchForge no aplica infraestructura automáticamente.
 
 Pruebas de integración API (sólo base desechable, nunca un workspace real): el workflow de PR a main arranca Compose y ejecuta `python3 scripts/smoke-auth.py --confirm-disposable-db` con la contraseña de prueba en el entorno. No hay runners por push a develop.
+
+## 00007 — Resiliencia y fallos programados
+- Añade **Circuit breaker**, **Router de réplicas** o **Router de shards** desde el catálogo. El breaker protege una dependencia directa; abre por el porcentaje observado de 503/pérdida, espera un cooldown y permite una tasa de pruebas semiabiertas. No observa trazas distribuidas reales.
+- Configura las conexiones del router de réplicas con un primario y réplicas de lectura; GET/HEAD pueden ir a réplicas con lag supuesto dentro del límite. Escrituras van al primario. El replay sintético consume capacidad de las réplicas en el siguiente tick sin contar como solicitudes de cliente. No hay replicación de datos, medición de lag ni promoción automática.
+- En sharding, configura cantidad, índices únicos de enlaces a bases de datos y clave por endpoint. El hash determinista concentra una misma clave; una clave vacía reparte carga uniformemente. Un shard caído no pierde su identidad ni reasigna datos automáticamente.
+- **Resiliencia y fallos → Calendario de fallos**: crea, edita y elimina hasta 32 ventanas de caída, capacidad restante, latencia adicional o pérdida de enlace. El inicio es de 0 a 119 s y la duración de 1 a 120 s; el intervalo es [inicio, fin). Guardar reinicia la ejecución. Los ensayos de 1 a 120 s comparan el mismo diseño con y sin fallos programados.
+
+## 00008 — Laboratorios y observabilidad
+- Abre **Laboratorios** en la barra lateral y crea un escenario independiente: balanceo y failover, circuit breaker, primario/réplicas o sharding/partición caliente. Cada preset incluye topología, carga e incidentes editables. El escenario original se mantiene.
+- Simula, pausa, avanza 1 segundo o cambia velocidad (0,5× a 4×). Los puntos de color son muestras visuales del tráfico entregado, no paquetes; el replay se etiqueta en ops/s aparte. Las conexiones degradadas y los nodos con fallos se destacan visualmente.
+- **Observabilidad**: selecciona endpoint para seguir ingreso, proceso, tránsito, rechazo, cola y respuesta del último tick (máximo 600 eventos agregados). El radio de impacto muestra dependencias estructurales y errores 503 observados, no usuarios afectados ni causalidad demostrada.
+- En el inspector de nodo o conexión, expande **Configuración técnica (modelo)** para copiar o descargar JSON de parámetros, recursos, políticas y fallos asociados. No es configuración lista para producción.
+- El ensayo muestra series de completadas, descartadas, ventanas de incidente, proporción completadas/ofrecidas y recuperación al nivel base tras el último fallo. Es una aproximación reproducible, no un SLA ni medición de infraestructura. El grafo continúa siendo dirigido acíclico; no simula reintentos, protocolos distribuidos, consistencia transaccional ni recuperación de datos reales.
+
+Evidencia y pendientes: [QA 00007/00008](docs/qa-00007-00008.md).
