@@ -1,0 +1,13 @@
+- [x] PO/ARQ/SEC: modelo de experimento finito, límites, decisiones y delta.
+- [x] 11a: agenda, identidad, CPU/RAM, red simétrica, timeout y worker.
+- [x] 11b: partículas sobre enlaces originales, dirección y color.
+- [x] 11c: inspector con selección, spans y HTTP.
+- [x] 11d: una petición, ráfaga, distribución, percentiles, rendimiento.
+- [x] 11e: routing, recursos, caché, cola/worker y compatibilidad explícita del motor continuo.
+- [x] 11f: paso, pausa, reinicio, velocidad, seek, sonido opcional.
+- [x] 11g: comparación reproducible por escenario/versión y diferencias.
+- [x] LOC: paridad ES/EN, documentación funcional/técnica.
+- [x] SEC/CQ/QA/LT: validación de límites, pruebas de modelo y compilación.
+- [x] QA: smoke UI escritorio/móvil y regresiones del editor.
+- [ ] QA: comprobar audio manualmente e integración API/Docker real.
+- [ ] PO: aceptación y PR a main.

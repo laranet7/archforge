@@ -7,3 +7,5 @@ export const translationKey:InjectionKey<Translate>=Symbol('translation')
 
 export interface FlowVisual {speed:number;traceId:string;traceNodes:Set<string>;traceEdges:Set<string>;impactNodes:Set<string>;impactEdges:Set<string>}
 export const visualKey:InjectionKey<Readonly<Ref<FlowVisual>>>=Symbol('visual')
+import type {RequestVisual} from '../domain/use-request-lab'
+export const requestVisualKey:InjectionKey<Readonly<Ref<RequestVisual>>>=Symbol('requestVisual')

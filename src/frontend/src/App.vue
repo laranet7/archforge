@@ -12,9 +12,13 @@ import {readWorkspace,activeProject,activeScenario,deserialize,emptyWorkspace,pr
 import {catalog,initial,blankModel,ingest,makeNode,makeEdge,uid,validate,entry,removeGraphElements,type Model,type Kind,type Route,type FlowEdge,type Resources,type ExampleId} from './domain/model'
 import {simulate,emptyResult,freshState,trafficColor,type Advice,type StatusCode} from './domain/simulation'
 import {es,en,type Key} from './locales/dict'
-import {liveKey,playingKey,translationKey,visualKey} from './components/context'
+import {liveKey,playingKey,translationKey,visualKey,requestVisualKey} from './components/context'
 import {impact,technicalConfiguration} from './domain/resilience-labs'
 import TraceInspector from './components/TraceInspector.vue'
+import RequestControls from './components/RequestControls.vue'
+import RequestTracePanel from './components/RequestTracePanel.vue'
+import RequestComparison from './components/RequestComparison.vue'
+import {useRequestLab} from './domain/use-request-lab'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import {request,type Account} from './domain/auth'
@@ -52,6 +56,9 @@ watch(lang,v=>{localStorage.setItem('archforge.lang',v);document.documentElement
 watch(dark,v=>{document.documentElement.classList.toggle('dark',v);localStorage.setItem('archforge.theme',v?'dark':'light')},{immediate:true})
 const t=(k:Key)=> (lang.value==='es'?es:en)[k]??k
 const playing=ref(false),live=ref(emptyResult()),simState=ref(freshState()),speed=ref(1),traceId=ref(''),impactTarget=ref('')
+const requestLab=useRequestLab(model,speed),{mode:requestMode,playing:requestPlaying,report:requestReport,busy:requestBusy,eligibility:requestEligibility,visual:requestVisual}=requestLab
+const requestCompareWorkspace=ref<Workspace|null>(null)
+provide(requestVisualKey,requestVisual)
 let lastTickStart=freshState()
 const history=ref<number[]>([]),failedHistory=ref<number[]>([]),activeHistory=ref<number[]>([])
 const statusKeys:StatusCode[]=[200,401,404,429,503]
@@ -127,14 +134,19 @@ function refresh(advance=false){
  if(result.issues.length){if(playing.value)stop();return}
  if(advance){simState.value=result.state;history.value=[...history.value.slice(-29),result.completed];failedHistory.value=[...failedHistory.value.slice(-29),result.failed];activeHistory.value=[...activeHistory.value.slice(-29),Object.values(result.edgeActive).reduce((a,b)=>a+b,0)]}
 }
-function stop(){playing.value=false;if(interval)clearInterval(interval);interval=undefined}
+function stop(){requestLab.stop();playing.value=false;if(interval)clearInterval(interval);interval=undefined}
 function arm(){if(interval)clearInterval(interval);interval=setInterval(()=>refresh(true),1000/speed.value)}
-function start(){if(playing.value){stop();return}if(!canSimulate.value){toast(t('guideWaiting'));return}hasRun.value=true;refresh();if(live.value.issues.length)return;playing.value=true;refresh(true);if(playing.value)arm()}
+function start(){if(requestMode.value!=='continuous'){requestLab.toggle();if(requestMode.value==='single')prepareRequestTrace();return}if(playing.value){stop();return}if(!canSimulate.value){toast(t('guideWaiting'));return}hasRun.value=true;refresh();if(live.value.issues.length)return;playing.value=true;refresh(true);if(playing.value)arm()}
 function step(){if(!canSimulate.value){toast(t('guideWaiting'));return}stop();hasRun.value=true;refresh(true)}
-function reset(){stop();hasRun.value=false;simState.value=freshState();lastTickStart=freshState();history.value=[];failedHistory.value=[];activeHistory.value=[];refresh()}
+function reset(){requestLab.reset();stop();hasRun.value=false;simState.value=freshState();lastTickStart=freshState();history.value=[];failedHistory.value=[];activeHistory.value=[];refresh()}
+watch(requestMode,()=>{reset();traceId.value='';impactTarget.value='';if(requestMode.value!=='continuous')prepareRequestTrace();if(model.value.nodes.length)fitAfterLoad()})
+watch(requestReport,(value,previous)=>{if(value&&!previous&&model.value.nodes.length)fitAfterLoad()})
+function openRequestComparison(){try{stop();requestCompareWorkspace.value=syncWorkspace()}catch{toast(t('invalidDocument'))}}
+const requestCompareSettings=computed(()=>({...requestLab.settings.value,mode:requestMode.value==='burst'?'burst' as const:'single' as const,...(requestMode.value==='single'?{count:1,spreadMs:0}:{})}))
 watch(speed,()=>{if(playing.value)arm()})
 watch(traceId,()=>refresh())
-function openTrace(){removeSelectedElements();selected.value={type:'trace'};drawer.value='inspector';if(!traceId.value)traceId.value=model.value.workload.endpoints[0]?.id??''}
+function prepareRequestTrace(){removeSelectedElements();selected.value={type:'trace'};if(window.matchMedia('(min-width:881px)').matches)drawer.value='inspector';else drawer.value='none'}
+function openTrace(){removeSelectedElements();selected.value={type:'trace'};drawer.value='inspector';if(requestMode.value==='continuous'&&!traceId.value)traceId.value=model.value.workload.endpoints[0]?.id??''}
 function inspectTarget(type:'node'|'edge',id:string){removeSelectedElements();selected.value={type,id};drawer.value='inspector'}
 function openResilience(tab:'library'|'faults'){try{ingest(model.value);stop();resilienceOpen.value=tab}catch{toast(t('invalidDocument'))}}
 function syncWorkspace():Workspace{
@@ -162,7 +174,7 @@ function applyWorkspace(next:Workspace,reload:boolean){
 }
 function showProjectMenu(){sidebarMode.value='project';drawer.value=drawer.value==='catalog'?'none':'catalog'}
 function showComponents(){sidebarMode.value='components';drawer.value='catalog'}
-function goHome(){try{stop();templateDialog.value=null;reviewOpen.value=false;workspaceState.value=syncWorkspace();view.value='home';drawer.value='none';saveLocal();warnUnsaved();return true}catch{toast(t('invalidDocument'));return false}}
+function goHome(){try{stop();requestLab.reset();templateDialog.value=null;reviewOpen.value=false;workspaceState.value=syncWorkspace();view.value='home';drawer.value='none';saveLocal();warnUnsaved();return true}catch{toast(t('invalidDocument'));return false}}
 function quickCreate(){if(view.value==='studio'&&!goHome())return;void nextTick(()=>homeRef.value?.begin())}
 function openProject(projectId:string,scenarioId?:string){
  try{const next=syncWorkspace(),target=scenarioId??preferredScenario(next,projectId,rememberedScenarios.get(projectId))
@@ -177,7 +189,7 @@ async function removeProject(id:string){if(!await confirmAction('confirmProjectD
 async function importHome(file:File){try{if(file.size>MAX_BYTES*2)throw Error('workspaceLimit');const raw=JSON.parse(await file.text());if(raw?.version===1){const next=syncWorkspace();if(next.projects.length>=MAX_PROJECTS)throw Error('workspaceLimit');const m=ingest(raw),p=project(m.title,m,t('baseline'));next.projects.push(p);select(next,p.id,p.scenarios[0]!.id);applyWorkspace(next,true)}else{const imported=deserialize(raw);if(!await confirmAction('confirmWorkspaceImport','import',true))return;applyWorkspace(imported,true)}toast(t('loaded'))}catch{toast(t('invalidWorkspace'))}}
 const simulationSignature=()=>JSON.stringify({resources:model.value.resources,workload:model.value.workload,nodes:model.value.nodes.map(n=>({id:n.id,kind:n.data.kind,config:n.data.config})),edges:model.value.edges.map(e=>({id:e.id,source:e.source,target:e.target,data:e.data})),faults:model.value.faults})
 let signature=simulationSignature()
-watch(model,()=>{const next=simulationSignature();if(signature!==next){signature=next;if(!canSimulate.value){stop();hasRun.value=false}simState.value=freshState();lastTickStart=freshState();if(traceId.value&&!model.value.workload.endpoints.some(ep=>ep.id===traceId.value))traceId.value='';const [kind,id]=impactTarget.value.split(':');if(id&&!(kind==='edge'?model.value.edges:model.value.nodes).some(item=>item.id===id))impactTarget.value='';history.value=[];failedHistory.value=[];activeHistory.value=[];refresh(playing.value)}
+watch(model,()=>{const next=simulationSignature();if(signature!==next){signature=next;requestLab.reset();if(!canSimulate.value){stop();hasRun.value=false}simState.value=freshState();lastTickStart=freshState();if(traceId.value&&!model.value.workload.endpoints.some(ep=>ep.id===traceId.value))traceId.value='';const [kind,id]=impactTarget.value.split(':');if(id&&!(kind==='edge'?model.value.edges:model.value.nodes).some(item=>item.id===id))impactTarget.value='';history.value=[];failedHistory.value=[];activeHistory.value=[];refresh(playing.value)}
  else if(!playing.value)refresh();if(saveTimer)clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveLocal(),450)},{deep:true})
 onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeUnload);stop();clearTimeout(saveTimer);saveLocal()})
 function selectNode(_e:NodeMouseEvent){void nextTick(syncGraphInspector)}
@@ -260,7 +272,7 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
    <UButton :aria-label="t('theme')" color="neutral" variant="ghost" :icon="dark?'i-lucide-sun':'i-lucide-moon'" @click="dark=!dark"/>
    <UButton :aria-label="t('language')" color="neutral" variant="ghost" @click="lang=lang==='es'?'en':'es'">{{lang.toUpperCase()}}</UButton>
    <UButton color="neutral" variant="outline" icon="i-lucide-save" :loading="serverBusy" @click="saveLocal(true)">{{t('save')}}</UButton>
-   <UButton v-if="view==='studio'" :disabled="!canSimulate&&!playing" :color="playing?'warning':'primary'" :icon="playing?'i-lucide-pause':'i-lucide-play'" @click="start">{{playing?t('pause'):t('run')}}</UButton>
+   <UButton v-if="view==='studio'" :disabled="requestMode==='continuous'?(!canSimulate&&!playing):!!requestEligibility||requestBusy" :color="(playing||requestPlaying)?'warning':'primary'" :icon="(playing||requestPlaying)?'i-lucide-pause':'i-lucide-play'" @click="start">{{(playing||requestPlaying)?t('pause'):t('run')}}</UButton>
   </div>
  </header>
  <div v-if="view==='home'" class="workspace home-workspace"><nav class="rail global-rail"><button class="active" :title="t('myProjects')" :aria-label="t('myProjects')"><UIcon name="i-lucide-folder-open"/></button><span class="rail-space"/><button v-if="props.account" :title="t('account')" :aria-label="t('account')" @click="accountOpen=true"><UIcon name="i-lucide-user"/></button></nav><ProjectHome ref="homeRef" :workspace="workspaceState" :connected="!!props.account" :recovery="recovery" @create="createProject" @open="openProject" @remove="removeProject" @import="importHome" @load="server('GET')"/></div>
@@ -312,10 +324,10 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
    </template>
    <div class="catalog-footer"><UIcon name="i-lucide-info"/><span>{{t('model')}}</span></div>
   </aside>
-  <main class="central">
+  <main class="central" :class="{'request-lab-active':requestMode!=='continuous'}">
    <section class="canvas-head">
     <div><div class="crumb">{{projectName}} / {{scenarioName}}</div><h1>{{model.title}}</h1></div>
-    <div class="canvas-actions"><span class="run-status" :class="{running:playing}"><i/>{{playing?t('running'):hasRun?t('paused'):t('draftStatus')}}</span><UButton v-if="model.exampleId" color="neutral" variant="ghost" size="sm" icon="i-lucide-info" @click="showExample(model.exampleId)">{{t('exampleInfo')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-info" :aria-label="t('guideToggle')" @click="showGuide=!showGuide"/><UButton color="neutral" variant="outline" size="sm" icon="i-lucide-settings-2" @click="selectGlobal">{{t('config')}}</UButton></div>
+    <div class="canvas-actions"><span class="run-status" :class="{running:playing||requestPlaying}"><i/>{{(playing||requestPlaying)?t('running'):(hasRun||requestReport)?t('paused'):t('draftStatus')}}</span><UButton v-if="model.exampleId" color="neutral" variant="ghost" size="sm" icon="i-lucide-info" @click="showExample(model.exampleId)">{{t('exampleInfo')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-info" :aria-label="t('guideToggle')" @click="showGuide=!showGuide"/><UButton color="neutral" variant="outline" size="sm" icon="i-lucide-settings-2" @click="selectGlobal">{{t('config')}}</UButton></div>
    </section>
    <section v-if="showGuide" class="build-guide">
     <header><div class="guide-steps"><span v-for="(label,i) in guideLabels" :key="label" :class="{done:i<guideStep||(i===3&&hasRun),current:i===guideStep&&!hasRun}"><UIcon v-if="i<guideStep||(i===3&&hasRun)" name="i-lucide-check-circle"/><b v-else>{{i+1}}</b>{{t(label)}}</span></div><UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" :aria-label="t('guideHide')" @click="showGuide=false"/></header>
@@ -327,14 +339,15 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
 
     </div>
    </section>
-   <div v-if="hasRun" class="metrics">
+   <RequestControls :lab="requestLab" :model="model" v-model:speed="speed" @compare="openRequestComparison" @trace="openTrace"/>
+   <div v-if="hasRun&&requestMode==='continuous'" class="metrics">
     <div><span>{{t('offered')}}</span><strong>{{fmt(live.offered)}}<small> RPS</small></strong></div>
     <div><span>{{t('completed')}}</span><strong class="good">{{fmt(live.completed)}}<small> RPS</small></strong></div>
     <div><span>{{t('failed')}}</span><strong :class="{bad:live.failed>0}">{{fmt(live.failed)}}<small> RPS</small></strong></div>
     <div><span>{{t('latency')}}</span><strong>{{fmt(live.latencyMs)}}<small> ms</small></strong></div>
     <div><span>{{t('backlog')}}</span><strong>{{fmt(live.backlog)}}</strong></div>
    </div>
-   <div v-if="canSimulate||hasRun" class="playback-bar"><span class="clock-value"><UIcon name="i-lucide-timer"/> {{t('simulationTime')}} <b>{{fmt(simState.clock)}} s</b></span><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-step-forward" :aria-label="t('stepTick')" :title="t('stepTick')" @click="step"/><label class="speed-control">{{t('speed')}} <select v-model.number="speed" :aria-label="t('speed')"><option :value=".5">0.5×</option><option :value="1">1×</option><option :value="2">2×</option><option :value="4">4×</option></select></label><span class="playback-spacer"/><button v-if="live.activeFaults.length" class="active-fault-chip" @click="openTrace"><UIcon name="i-lucide-alert-triangle"/> {{live.activeFaults.length}} {{t('faultsNow')}}</button><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-shield-alert" @click="openResilience('faults')">{{t('faultSchedule')}} <span v-if="model.faults?.length">({{model.faults.length}})</span></UButton></div>
+   <div v-if="requestMode==='continuous'&&(canSimulate||hasRun)" class="playback-bar"><span class="clock-value"><UIcon name="i-lucide-timer"/> {{t('simulationTime')}} <b>{{fmt(simState.clock)}} s</b></span><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-step-forward" :aria-label="t('stepTick')" :title="t('stepTick')" @click="step"/><label class="speed-control">{{t('speed')}} <select v-model.number="speed" :aria-label="t('speed')"><option :value=".5">0.5×</option><option :value="1">1×</option><option :value="2">2×</option><option :value="4">4×</option></select></label><span class="playback-spacer"/><button v-if="live.activeFaults.length" class="active-fault-chip" @click="openTrace"><UIcon name="i-lucide-alert-triangle"/> {{live.activeFaults.length}} {{t('faultsNow')}}</button><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-shield-alert" @click="openResilience('faults')">{{t('faultSchedule')}} <span v-if="model.faults?.length">({{model.faults.length}})</span></UButton></div>
    <div ref="canvasRef" class="canvas" :class="['tool-'+canvasTool]" tabindex="0" :aria-label="t('flow')" @pointerdown.capture="canvasPointer" @keydown="canvasKeyboard" @contextmenu.prevent @dragover.prevent @drop.prevent="drop">
     <VueFlow id="studio" v-model:nodes="model.nodes" v-model:edges="model.edges" :node-types="nodeTypes" :edge-types="edgeTypes" :min-zoom=".15" :max-zoom="2.5" :default-edge-options="{type:'traffic'}" :delete-key-code="null" :selection-key-code="canvasTool==='select'" :selection-mode="SelectionMode.Full" :pan-on-drag="canvasTool==='pan'?true:[1,2]" :nodes-draggable="canvasTool==='select'" :nodes-connectable="canvasTool==='select'" :elements-selectable="canvasTool==='select'" :pan-activation-key-code="null" fit-view-on-init @connect="connect" @node-click="selectNode" @edge-click="selectEdge" @selection-end="syncGraphInspector" @pane-click="selected={type:'global'}">
      <Background :gap="22" :size="1" pattern-color="var(--grid-dot)"/>
@@ -367,10 +380,11 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
    <footer class="bottom-bar"><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-maximize" @click="fitView({padding:.18})">{{t('fit')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" @click="reset">{{t('reset')}}</UButton><span class="bottom-spacer"/><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-download" @click="download">{{t('export')}}</UButton><UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-upload" @click="file?.click()">{{t('import')}}</UButton><input ref="file" type="file" accept=".json,application/json" hidden @change="upload"/></footer>
   </main>
   <aside class="inspector" :class="{'mobile-open':drawer==='inspector'}">
-   <div class="panel-heading"><div><span class="eyebrow">{{t('inspector')}}</span><h2>{{multipleSelection?t('multipleSelection'):node?node.data.label:edge?t('edge'):selected.type==='trace'?t('observability'):t('global')}}</h2></div><UButton class="mobile-only" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('close')" @click="drawer='none'"/></div>
-   <div class="tab-bar"><button :class="{active:selected.type==='global'}" @click="selectGlobal">{{t('global')}}</button><button :disabled="!node" :class="{active:!!node}">{{t('node')}}</button><button :disabled="!edge" :class="{active:!!edge}">{{t('edge')}}</button><button :class="{active:selected.type==='trace'}" @click="openTrace">{{t('flowTrace')}}</button></div>
+   <div class="panel-heading"><div><span class="eyebrow">{{t('inspector')}}</span><h2>{{multipleSelection?t('multipleSelection'):node?node.data.label:edge?t('edge'):selected.type==='trace'?t(requestMode==='continuous'?'observability':'requestTrace'):t('global')}}</h2></div><UButton class="mobile-only" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('close')" @click="drawer='none'"/></div>
+   <div class="tab-bar"><button :class="{active:selected.type==='global'}" @click="selectGlobal">{{t('global')}}</button><button :disabled="!node" :class="{active:!!node}">{{t('node')}}</button><button :disabled="!edge" :class="{active:!!edge}">{{t('edge')}}</button><button :class="{active:selected.type==='trace'}" @click="openTrace">{{t(requestMode==='continuous'?'flowTrace':'requestTrace')}}</button></div>
    <div ref="inspectorBody" class="inspector-body">
     <div v-if="multipleSelection" class="selection-summary"><strong>{{graphSelection.nodes.length}} {{t('componentCount')}} · {{graphSelection.edges.length}} {{t('selectedConnections')}}</strong><p>{{t('multipleSelectionHint')}}</p><UButton block color="error" variant="outline" icon="i-lucide-trash-2" @click="remove(true)">{{t('deleteSelection')}}</UButton><UButton block color="neutral" variant="ghost" @click="clearSelection">{{t('clearSelection')}}</UButton></div>
+    <RequestTracePanel v-else-if="selected.type==='trace'&&requestMode!=='continuous'" :lab="requestLab" :model="model"/>
     <TraceInspector v-else-if="selected.type==='trace'" :model="model" :live="live" v-model:trace-id="traceId" v-model:impact-target="impactTarget" @inspect="inspectTarget"/>
     <template v-else-if="node">
      <div class="selected-icon" :style="{'--node-accent':selectedCatalog?.color}"><span class="catalog-icon"><UIcon :name="selectedCatalog?.icon"/></span><div><strong>{{node.data.label}}</strong><small>{{node.data.technology}}</small></div></div>
@@ -448,5 +462,6 @@ const codeKey:Record<StatusCode,Key>={200:'successStatus',401:'authStatus',404:'
  <WorkspaceManager v-if="manager"  :workspace="workspaceState" :initial-tab="manager" @apply="applyWorkspace" @close="manager=null"/>
  <div v-if="notification" class="toast" role="status">{{notification}}</div>
 </div>
+<RequestComparison v-if="requestCompareWorkspace" :workspace="requestCompareWorkspace" :settings="requestCompareSettings" @close="requestCompareWorkspace=null"/>
 </UApp>
 </template>

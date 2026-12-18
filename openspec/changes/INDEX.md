@@ -11,3 +11,4 @@
 | 00008 | Laboratorios animados, traces y vista de configuración técnica | Implementado, aceptación pendiente |
 | 00009 | Inicio guiado, plantillas educativas y revisión de arquitectura | Implementado, aceptación e integración API/Docker pendientes |
 | 00010 | Biblioteca de arquitectura y pulido del editor | Implementado, aceptación e integración API/Docker pendientes |
+| 00011 | Ciclo de vida discreto, ida/vuelta, ráfagas, trazas, reproducción y comparación | Implementado, aceptación e integración API/Docker pendientes |
