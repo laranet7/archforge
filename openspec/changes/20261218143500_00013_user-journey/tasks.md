@@ -1,0 +1,7 @@
+- [x] 13a PO/ARQ/FE: perfiles, pasos y límites, editor con cancelación.
+- [x] 13b ARQ/SEC/PERF: agenda compartida, sesiones conceptuales, espera, política de fallo y límites.
+- [x] 13c FE/BE: plantilla microservicios, explicación, rutas y allowlist API.
+- [x] 13d UX/FE: selección de sesión y traza, reproducción y métricas; comparación A/B con perfiles.
+- [x] 13e LOC/QA/CQ: ES/EN, pruebas dominio, navegador y documentación.
+- [ ] OPS/QA: rebuild .NET/Compose y prueba de persistencia con API y PostgreSQL reales.
+- [ ] PO/LT: aceptación y PR a main.

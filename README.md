@@ -143,4 +143,18 @@ Supuestos y límites: CPU y RAM por nodo, tiempos configurados, latencia de red 
 
 ## 00012 — Velocidad de reproducción
 
-El selector **Velocidad** está en la barra de modos y permite elegir 0,1×, 0,25×, 0,5×, 1×, 2× o 4× antes de simular. Puede modificarse durante la reproducción: no cambia las latencias calculadas ni vuelve a ejecutar el experimento. Es un ajuste visual compartido por los tres modos, no un parámetro de capacidad. Las peticiones y ráfagas actuales evalúan un endpoint por ejecución; una sesión con login seguido de acciones autenticadas necesitará un modelo de secuencias por usuario (no implementado).
+El selector **Velocidad** está en la barra de modos y permite elegir 0,1×, 0,25×, 0,5×, 1×, 2× o 4× antes de simular. Puede modificarse durante la reproducción: no cambia las latencias calculadas ni vuelve a ejecutar el experimento. Es un ajuste visual compartido por los tres modos, no un parámetro de capacidad. Las peticiones y ráfagas evalúan un endpoint por ejecución; desde 00013 también se pueden configurar recorridos secuenciales por usuario.
+
+
+## 00013 — Recorridos de usuario y comercio electrónico
+
+1. Crea un proyecto e importa **Comercio electrónico · microservicios** desde Plantillas de arquitectura (19 ejemplos en total desde esta versión).
+2. Selecciona **Recorrido de usuario**. El gateway dirige login al servicio Auth, catálogo y detalle a Catalog, carrito a Cart y pedidos a Orders. Cada servicio tiene su propio almacén; Redis representa el almacén de carrito, no una caché de escrituras.
+3. En **Configurar recorridos**, define perfiles y pasos. El ejemplo trae 60 exploradores (login, catálogo y detalle), 30 visitantes con carrito (un paso adicional) y 10 compradores (también pedido): 100 usuarios y 350 solicitudes planificadas. **Escalar a 1.000** conserva proporciones: 600/300/100 con 3500 solicitudes. Puedes usar 1 usuario y un único perfil para ver el ciclo completo.
+4. Elige la distribución de inicios, timeout, semilla, caché y velocidad visual (por ejemplo 0,1×). Pulsa **Reproducir**. El primer comprador se enfoca automáticamente; selecciona otra sesión o una petición en Traza individual, y avanza por eventos o por la línea de tiempo.
+5. La autenticación es conceptual: un paso Login que termina HTTP 200 inicia sesión para ese usuario; los pasos Requiere sesión sin autenticación reciben 401. Público no exige sesión. Si un paso falla, el perfil puede detenerse (siguientes peticiones omitidas) o continuar. El porcentaje de credenciales válidas del endpoint controla el login de laboratorio. No hay credenciales ni tokens reales. Cada usuario espera la respuesta anterior más la espera configurada; todos los usuarios comparten capacidad y colas.
+6. Duplica el escenario, cambia recursos o simula una caída y utiliza Comparar escenarios. Se comparan los mismos pasos, carga y semilla en ambos; asegúrate de conservar el mismo método/ruta por paso. Las métricas separan los HTTP y sus latencias de recorridos completos, omitidos y duración (incluye las esperas). Son resultados finales del modelo; la autenticación de una sesión en la traza refleja el instante reproducido.
+
+El modo es un ensayo finito, no un loop de usuarios. Límites: 1000 usuarios, 6000 peticiones planificadas, 6 perfiles, 10 pasos y 10 repeticiones por paso, horizonte 300 s y 160000 eventos. Perfiles y resultados son temporales, no se almacenan en el proyecto ni representan llamadas HTTP, tokens, operaciones de base de datos, transacciones o pagos reales. Los parámetros de arquitectura se siguen guardando como antes. Calibrar con benchmarks para conclusiones de capacidad.
+
+Evidencia: [QA 00013](docs/qa-00013.md).

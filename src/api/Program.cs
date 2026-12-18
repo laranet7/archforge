@@ -132,7 +132,7 @@ internal static class WorkspaceDocument
     static bool Graph(JsonElement container)
     {
         if (!Object(container, "model", out var model) || !Version(model, 1) || !Text(model, "title", out _) ||
-            (model.TryGetProperty("exampleId", out var example) && (example.ValueKind != JsonValueKind.String || example.GetString() is not ("web" or "gateway" or "gatewayChain" or "failover" or "breaker" or "replicas" or "shards" or "monolith" or "layered" or "hexagonal" or "clean" or "modularMonolith" or "microservices" or "eventDriven" or "cqrs" or "cacheAside" or "cdnStatic" or "rateLimited"))) ||
+            (model.TryGetProperty("exampleId", out var example) && (example.ValueKind != JsonValueKind.String || example.GetString() is not ("web" or "gateway" or "gatewayChain" or "failover" or "breaker" or "replicas" or "shards" or "monolith" or "layered" or "hexagonal" or "clean" or "modularMonolith" or "microservices" or "ecommerceMicroservices" or "eventDriven" or "cqrs" or "cacheAside" or "cdnStatic" or "rateLimited"))) ||
             !Object(model, "resources", out var resources) || !Resources(resources) ||
             !Object(model, "workload", out var workload) || !Number(workload, "users", 0, 10000000) ||
             !Number(workload, "interactions", 0, 1000) || !Array(workload, "endpoints", 0, 100, out var endpoints) ||

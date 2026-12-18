@@ -20,6 +20,7 @@ export const examples:Example[]=[
  described('clean','fundamentals','Clean',undefined,undefined,['conceptFrameworks','conceptUseCases','conceptEntities']),
  described('modularMonolith','fundamentals','Modular',undefined,undefined,['conceptCatalog','conceptOrders','conceptSharedInfra']),
  described('microservices','distributed','Microservices'),
+ described('ecommerceMicroservices','distributed','Ecommerce'),
  described('gateway','distributed','Gateway'),
  described('gatewayChain','distributed','Chain'),
  described('eventDriven','async','Event'),
@@ -60,6 +61,28 @@ export function templateModel(id:ExampleId):Model{
  if(id==='microservices')return ingest(graph(id,'Microservices architecture',[
   clients(),named('apiGateway',260,140,'gw','API Gateway'),named('api',520,0,'products','Catalog service'),named('api',520,280,'orders','Orders service'),named('database',780,0,'catalog-db','Catalog DB'),named('database',780,280,'orders-db','Orders DB')
  ],[link('clients','gw'),link('gw','products',{method:'GET',path:'/api/products'}),link('gw','orders',{method:'POST',path:'/api/orders'}),link('products','catalog-db'),link('orders','orders-db')]))
+ if(id==='ecommerceMicroservices'){
+  const resource=(n:FlowNode,cores:number,memoryMb:number)=>{Object.assign(n.data.config,{inherit:false,resources:{cores,memoryMb,os:'Linux'}});return n}
+  const m=graph(id,'E-commerce — microservices',[
+   clients(270),resource(named('apiGateway',260,270,'gw','API Gateway'),2,2048),
+   resource(named('api',520,0,'auth','Auth service'),2,2048),resource(named('database',780,0,'users-db','Users DB'),2,4096),
+   resource(named('api',520,180,'catalog','Catalog service'),2,4096),resource(named('database',780,180,'catalog-db','Catalog DB'),2,4096),
+   resource(named('api',520,360,'cart','Cart service'),2,2048),resource(named('database',780,360,'cart-db','Cart store','Redis · key-value store'),1,1024),
+   resource(named('api',520,540,'orders','Order service'),4,4096),resource(named('database',780,540,'orders-db','Orders DB'),2,4096)
+  ],[link('clients','gw'),link('gw','auth',{method:'POST',path:'/api/auth/login'}),link('gw','catalog',{method:'GET',path:'/api/products'}),makeEdge('gw','catalog','gw-catalog-detail'),link('gw','cart',{method:'POST',path:'/api/cart'}),link('gw','orders',{method:'POST',path:'/api/orders'}),link('auth','users-db'),link('catalog','catalog-db'),link('cart','cart-db'),link('orders','orders-db')])
+  Object.assign(m.edges[3]!.data,{method:'GET',path:'/api/products/15'})
+  const ep=m.workload.endpoints[0]!
+  m.workload.endpoints=[
+   {...ep,id:'login',method:'POST',path:'/api/auth/login',weight:20,complexity:2},
+   {...ep,id:'catalog',method:'GET',path:'/api/products',weight:40},
+   {...ep,id:'detail',method:'GET',path:'/api/products/15',weight:25},
+   {...ep,id:'cart',method:'POST',path:'/api/cart',weight:10},
+   {...ep,id:'orders',method:'POST',path:'/api/orders',weight:5,complexity:2}
+  ]
+  // Redis here is the authoritative conceptual key-value store, not cache-aside.
+  Object.assign(m.nodes.find(n=>n.id==='cart-db')!.data.config,{cpuMs:1,serviceMs:3,baseMb:128})
+  return ingest(m)
+ }
  if(id==='eventDriven'){
   const m=graph(id,'Event-driven processing',[clients(),named('api',260,140,'producer','Orders API'),named('queue',520,140,'broker','Event queue'),named('worker',780,140,'consumer','Order consumer'),named('database',1040,140,'db','Orders DB')],[link('clients','producer'),link('producer','broker'),link('broker','consumer'),link('consumer','db')])
   m.workload.endpoints=[{...m.workload.endpoints[1]!,weight:100}];m.nodes.find(n=>n.id==='broker')!.data.config.limitRps=100;return ingest(m)

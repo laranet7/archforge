@@ -1,17 +1,18 @@
 import {validate,type Model,type FlowNode,type FlowEdge,type Endpoint} from './model.ts'
+import {validateJourneys,journeyUsers,plannedRequests,mapJourneyProfiles,matchJourneyEndpoint,MAX_JOURNEY_DURATION,type JourneyProfile,type JourneyStep,type JourneySummary,type JourneyMetrics} from './journey-model.ts'
 import {faultEffects,readMethod,hashShard,defaultReplica,defaultShard} from './resilience-model.ts'
 
 export const MAX_REQUESTS=1000, MAX_EVENTS=160000, MAX_DURATION=120000
-export type RequestMode='single'|'burst'
+export type RequestMode='single'|'burst'|'journey'
 export type CacheMode='configured'|'cold'|'warm'
-export interface RequestSettings {mode:RequestMode;count:number;spreadMs:number;timeoutMs:number;seed:number;endpointId:string;cache:CacheMode}
+export interface RequestSettings {mode:RequestMode;count:number;spreadMs:number;timeoutMs:number;seed:number;endpointId:string;cache:CacheMode;journeys?:JourneyProfile[]}
 export const defaultRequestSettings=():RequestSettings=>({mode:'single',count:100,spreadMs:0,timeoutMs:5000,seed:42,endpointId:'',cache:'configured'})
 export type RequestCode=200|202|401|404|429|503|504
 export type Phase='wait'|'process'|'request'|'response'|'background'|'cacheHit'|'cacheMiss'|'accepted'|'complete'|'timeout'|'rejected'|'jobComplete'|'jobFailed'
 export interface Span {id:number;requestId:number;phase:Phase;start:number;end:number;nodeId?:string;edgeId?:string;code?:RequestCode;job?:boolean}
-export interface RequestTrace {id:number;endpoint:string;start:number;end:number;code:RequestCode;spans:Span[];job?:'pending'|'completed'|'failed'}
-export interface RequestMetrics {total:number;completed:number;success:number;failed:number;timeouts:number;accepted:number;mean:number|null;p50:number|null;p95:number|null;p99:number|null;throughput:number;duration:number;hits:number;misses:number;jobsCompleted:number;jobsFailed:number}
-export interface RequestReport {traces:RequestTrace[];spans:Span[];metrics:RequestMetrics;duration:number}
+export interface RequestTrace {id:number;endpoint:string;start:number;end:number;code:RequestCode;spans:Span[];job?:'pending'|'completed'|'failed';sessionId?:number;profile?:string;step?:number;repetition?:number;auth?:JourneyStep['auth'];authenticatedBefore?:boolean;authenticatedAfter?:boolean}
+export interface RequestMetrics {total:number;completed:number;success:number;failed:number;timeouts:number;accepted:number;mean:number|null;p50:number|null;p95:number|null;p99:number|null;throughput:number;duration:number;hits:number;misses:number;jobsCompleted:number;jobsFailed:number;journey?:JourneyMetrics}
+export interface RequestReport {traces:RequestTrace[];spans:Span[];metrics:RequestMetrics;duration:number;sessions?:JourneySummary[]}
 type Task={time:number;seq:number;run:()=>void}
 class Heap<T> {
  private a:T[]=[]
@@ -23,7 +24,8 @@ class Heap<T> {
  pop():T|undefined{const a=this.a;if(!a.length)return;const root=a[0]!,last=a.pop()!;if(a.length){a[0]=last;let i=0;while(true){const l=i*2+1,r=l+1;let b=i;if(l<a.length&&this.less(a[l]!,a[b]!))b=l;if(r<a.length&&this.less(a[r]!,a[b]!))b=r;if(b===i)break;[a[i],a[b]]=[a[b]!,a[i]!];i=b}}return root}
 }
 type Runtime={cpu:Heap<number>;memory:Heap<number>;memoryCount:number;nextStart:number;nextDispatch:number;queued:number;rr:number;weights:Map<string,number>;quota:Map<string,{window:number;used:number}>}
-type Context={trace:RequestTrace;endpoint:Endpoint;deadline:number;job:boolean;done:boolean;path:FlowEdge[];nodeId:string}
+type Session={summary:JourneySummary;profile:JourneyProfile;steps:{step:JourneyStep;id:number;index:number;repetition:number}[];cursor:number;failed:boolean}
+type Context={trace:RequestTrace;endpoint:Endpoint;deadline:number;job:boolean;done:boolean;path:FlowEdge[];nodeId:string;session?:Session;journeyStep?:JourneyStep}
 const integer=(v:number,min:number,max:number)=>Number.isInteger(v)&&v>=min&&v<=max
 function random(seed:number,id:number,key:string){let h=(seed^Math.imul(id,0x9e3779b9))>>>0;for(const c of key)h=Math.imul(h^c.charCodeAt(0),16777619);h^=h>>>16;h=Math.imul(h,0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);return ((h^(h>>>16))>>>0)/4294967296}
 const percentile=(values:number[],p:number)=>values.length?values[Math.ceil(values.length*p)-1]!:null
@@ -37,9 +39,13 @@ export function requestEligibility(model:Model):string|null{
 export function runRequests(model:Model,settings:RequestSettings):RequestReport{
  const issue=requestEligibility(model);if(issue)throw Error(issue)
  const {mode,spreadMs,timeoutMs,seed,cache}=settings
- if(!['single','burst'].includes(mode)||(mode==='burst'&&(!integer(settings.count,1,MAX_REQUESTS)||!integer(spreadMs,0,60000)))||!integer(timeoutMs,1,60000)||!integer(seed,0,2147483647)||!['configured','cold','warm'].includes(cache))throw Error('requestSettingsInvalid')
- const endpoint=model.workload.endpoints.find(e=>e.id===settings.endpointId);if(!endpoint)throw Error('requestEndpointMissing')
- const count=mode==='single'?1:settings.count
+ if(!['single','burst','journey'].includes(mode)||(mode==='burst'&&!integer(settings.count,1,MAX_REQUESTS))||(mode!=='single'&&!integer(spreadMs,0,60000))||!integer(timeoutMs,1,60000)||!integer(seed,0,2147483647)||!['configured','cold','warm'].includes(cache))throw Error('requestSettingsInvalid')
+ const profiles=settings.journeys??[]
+ if(mode==='journey'){const invalid=validateJourneys(model,profiles);if(invalid)throw Error(invalid)}
+ const endpoint=model.workload.endpoints.find(e=>e.id===settings.endpointId);if(mode!=='journey'&&!endpoint)throw Error('requestEndpointMissing')
+ const count=mode==='single'?1:mode==='journey'?journeyUsers(profiles):settings.count
+ const horizon=mode==='journey'?MAX_JOURNEY_DURATION:MAX_DURATION
+ const sessions:JourneySummary[]=[]
  const source=model.nodes.find(n=>n.data.kind==='source')!,nodes=new Map(model.nodes.map(n=>[n.id,n])),out=new Map<string,FlowEdge[]>(),runtime=new Map<string,Runtime>(),connections=new Map<string,number>()
  for(const e of model.edges)if(e.data.weight>0)out.set(e.source,[...(out.get(e.source)??[]),e])
  for(const n of model.nodes){
@@ -65,7 +71,7 @@ export function runRequests(model:Model,settings:RequestSettings):RequestReport{
   if(ctx.done)return;ctx.done=true
   for(const e of ctx.path)release(e);ctx.path=[]
   if(ctx.job){const ok=code<400;ctx.trace.job=ok?'completed':'failed';if(ok)jobsCompleted++;else jobsFailed++;record(ctx,ok?'jobComplete':'jobFailed',now,now,{nodeId:ctx.nodeId,code})}
-  else {ctx.trace.code=code;ctx.trace.end=now;record(ctx,code===504?'timeout':'complete',now,now,{nodeId:source.id,code})}
+  else {ctx.trace.code=code;ctx.trace.end=now;record(ctx,code===504?'timeout':'complete',now,now,{nodeId:source.id,code});if(ctx.session)advanceSession(ctx.session,ctx,code)}
  }
  function returnResponse(ctx:Context,code:RequestCode){
   if(ctx.done)return
@@ -107,8 +113,9 @@ export function runRequests(model:Model,settings:RequestSettings):RequestReport{
   let links=out.get(n.id)??[],terminal=links.length===0
   if(kind==='source'&&!links.length){reject(ctx,503);return}
   if(kind==='gateway'&&(c.healthCheck??true)){links=links.filter(e=>usable(e,now)&&available(nodes.get(e.target)!,now));if(!links.length){reject(ctx,503);return}}
+  if(ctx.session&&ctx.journeyStep?.auth==='required'&&!ctx.session.summary.authenticated&&(kind==='apiGateway'||kind==='api'||terminal)){reject(ctx,401);return}
   if(kind==='apiGateway'){
-   if(c.authRequired&&random(seed,ctx.trace.id,'credentials')>=(ep.credentialsPct??100)/100){reject(ctx,401);return}
+   if(!ctx.session&&c.authRequired&&random(seed,ctx.trace.id,'credentials')>=(ep.credentialsPct??100)/100){reject(ctx,401);return}
    const exact=links.filter(e=>!e.data.fallback&&['*',ep.method].includes(e.data.method??'*')&&['*',ep.path].includes(e.data.path??'*'))
    const score=(e:FlowEdge)=>(e.data.path&&e.data.path!=='*'?2:0)+(e.data.method&&e.data.method!=='*'?1:0)
    links=exact.length?exact.filter(e=>score(e)===Math.max(...exact.map(score))):links.filter(e=>e.data.fallback)
@@ -142,7 +149,7 @@ export function runRequests(model:Model,settings:RequestSettings):RequestReport{
    // A queue separates the synchronous ACK from the independent background job.
    if(!next||ctx.job){reject(ctx,503);return}
    if(rt.queued>=c.queueLimit){reject(ctx,503);return}
-   const dispatch=Math.max(now,rt.nextDispatch),jobDeadline=Math.min(MAX_DURATION,now+timeoutMs)
+   const dispatch=Math.max(now,rt.nextDispatch),jobDeadline=Math.min(horizon,now+timeoutMs)
    rt.nextDispatch=dispatch+(c.limitRps>0?1000/c.limitRps:0);rt.queued++
    const job:Context={trace:ctx.trace,endpoint:ep,deadline:jobDeadline,job:true,done:false,path:[],nodeId:n.id}
    ctx.trace.job='pending';record(ctx,'accepted',now,now,{nodeId:n.id,code:202})
@@ -152,7 +159,7 @@ export function runRequests(model:Model,settings:RequestSettings):RequestReport{
    returnResponse(ctx,202);return
   }
   if(next){travel(ctx,next);return}
-  if(terminal){returnResponse(ctx,200);return}
+  if(terminal){if(ctx.journeyStep?.auth==='login'&&random(seed,ctx.trace.id,'credentials')>=(ep.credentialsPct??100)/100){reject(ctx,401);return}returnResponse(ctx,200);return}
   reject(ctx,503)
  }
  function arrive(ctx:Context,n:FlowNode){
@@ -176,19 +183,60 @@ export function runRequests(model:Model,settings:RequestSettings):RequestReport{
   record(ctx,'process',start,end,{nodeId:n.id})
   if(end<ctx.deadline)schedule(end,()=>{if(ctx.done)return;if(!available(n,now)){reject(ctx,503);return}route(ctx,n)})
  }
- for(let i=0;i<count;i++){
-  const start=count===1?0:spreadMs*i/(count-1),trace:RequestTrace={id:i+1,endpoint:endpoint.method+' '+endpoint.path,start,end:start,code:504,spans:[]},ctx:Context={trace,endpoint,deadline:start+timeoutMs,job:false,done:false,path:[],nodeId:source.id}
-  traces.push(trace);schedule(start,()=>arrive(ctx,source));schedule(ctx.deadline,()=>finish(ctx,504))
+ function launchRequest(ep:Endpoint,start:number,id:number,session?:Session,next?:Session['steps'][number]){
+  if(session&&start+timeoutMs>horizon)throw Error('journeyDurationLimit')
+  const trace:RequestTrace={id,endpoint:ep.method+' '+ep.path,start,end:start,code:504,spans:[],...(session&&next?{sessionId:session.summary.id,profile:session.profile.name,step:next.index+1,repetition:next.repetition,auth:next.step.auth,authenticatedBefore:session.summary.authenticated}: {})}
+  const ctx:Context={trace,endpoint:ep,deadline:start+timeoutMs,job:false,done:false,path:[],nodeId:source.id,...(session&&next?{session,journeyStep:next.step}:{})}
+  traces.push(trace);if(session){session.summary.requestIds.push(id);session.summary.executed++}
+  schedule(start,()=>arrive(ctx,source));schedule(ctx.deadline,()=>finish(ctx,504))
  }
+ function startNext(session:Session,at:number){
+  const next=session.steps[session.cursor]
+  if(!next){session.summary.end=at;session.summary.success=!session.failed;return}
+  const start=at+next.step.waitMs
+  if(start+timeoutMs>horizon)throw Error('journeyDurationLimit')
+  schedule(start,()=>launchRequest(model.workload.endpoints.find(e=>e.id===next.step.endpointId)!,start,next.id,session,next))
+ }
+ function advanceSession(session:Session,ctx:Context,code:RequestCode){
+  const step=ctx.journeyStep!,summary=session.summary
+  if(step.auth==='login')summary.authenticated=code===200
+  ctx.trace.authenticatedAfter=summary.authenticated
+  const ok=code<400&&(step.auth!=='login'||code===200)
+  if(!ok)session.failed=true
+  session.cursor++
+  if(!ok&&step.onError==='stop'){summary.stopped=true;summary.skipped=session.steps.length-session.cursor;summary.end=now;summary.success=false;return}
+  startNext(session,now)
+ }
+ if(mode==='journey'){
+  let id=0,requestId=0
+  // Stable planned IDs per user/step, independent of completion ordering across architectures.
+  for(const profile of profiles)for(let i=0;i<profile.users;i++){
+   id++;const start=count===1?0:spreadMs*(id-1)/(count-1),steps:Session['steps']=[]
+   profile.steps.forEach((step,index)=>{for(let repetition=1;repetition<=step.repeats;repetition++)steps.push({step,id:++requestId,index,repetition})})
+   const summary:JourneySummary={id,profile:profile.name,start,end:start,success:false,authenticated:false,planned:steps.length,executed:0,skipped:0,stopped:false,requestIds:[]}
+   sessions.push(summary);const session:Session={summary,profile,steps,cursor:0,failed:false}
+   schedule(start,()=>startNext(session,start))
+  }
+ }else for(let i=0;i<count;i++)launchRequest(endpoint!,count===1?0:spreadMs*i/(count-1),i+1)
  while(pending.size){const task=pending.pop()!;if(++events>MAX_EVENTS)throw Error('requestEventLimit');now=task.time;task.run()}
+ traces.sort((a,b)=>a.id-b.id)
  spans.sort((a,b)=>a.start-b.start||a.id-b.id)
  for(const tr of traces)tr.spans.sort((a,b)=>a.start-b.start||a.id-b.id)
  const durations=traces.filter(t=>t.code<400).map(t=>t.end-t.start).sort((a,b)=>a-b)
  const duration=Math.max(0,...traces.map(t=>t.end),spans.reduce((max,s)=>Math.max(max,s.end),0)),httpDuration=Math.max(0,...traces.map(t=>t.end))
- const success=durations.length,timeouts=traces.filter(t=>t.code===504).length
- return {traces,spans,duration,metrics:{total:count,completed:count-timeouts,success,failed:count-success,timeouts,accepted:traces.filter(t=>t.code===202).length,mean:success?durations.reduce((a,b)=>a+b,0)/success:null,p50:percentile(durations,.5),p95:percentile(durations,.95),p99:percentile(durations,.99),throughput:httpDuration>0?success*1000/httpDuration:0,duration:httpDuration,hits,misses,jobsCompleted,jobsFailed}}
+ const success=durations.length,timeouts=traces.filter(t=>t.code===504).length,total=traces.length
+ const sessionDurations=sessions.filter(s=>s.success).map(s=>s.end-s.start).sort((a,b)=>a-b)
+ const journey:JourneyMetrics|undefined=mode==='journey'?{users:count,success:sessionDurations.length,failed:count-sessionDurations.length,stopped:sessions.filter(s=>s.stopped).length,skipped:sessions.reduce((sum,s)=>sum+s.skipped,0),planned:plannedRequests(profiles),authenticated:sessions.filter(s=>s.authenticated).length,p50:percentile(sessionDurations,.5),p95:percentile(sessionDurations,.95),p99:percentile(sessionDurations,.99),profiles:profiles.map(p=>{const rows=sessions.filter(s=>s.profile===p.name),success=rows.filter(s=>s.success).length;return {name:p.name,users:p.users,success,failed:p.users-success,skipped:rows.reduce((sum,s)=>sum+s.skipped,0)}})}:undefined
+ return {traces,spans,duration,...(journey?{sessions}:{}),metrics:{total,completed:total-timeouts,success,failed:total-success,timeouts,accepted:traces.filter(t=>t.code===202).length,mean:success?durations.reduce((a,b)=>a+b,0)/success:null,p50:percentile(durations,.5),p95:percentile(durations,.95),p99:percentile(durations,.99),throughput:httpDuration>0?success*1000/httpDuration:0,duration:httpDuration,hits,misses,jobsCompleted,jobsFailed,...(journey?{journey}:{})}}
 }
 export function compareRequests(a:Model,b:Model,settings:RequestSettings){
+ if(settings.mode==='journey'){
+  const profiles=settings.journeys??[],mapped=mapJourneyProfiles(a,b,profiles)
+  const overrides=new Map<string,Endpoint>()
+  for(const p of profiles)for(const step of p.steps){const ep=a.workload.endpoints.find(e=>e.id===step.endpointId)!,match=matchJourneyEndpoint(a,b,step.endpointId);const existing=overrides.get(match.id);if(existing&&existing.id!==ep.id)throw Error('requestComparisonEndpointAmbiguous');overrides.set(match.id,ep)}
+  const rightModel={...b,workload:{...b.workload,endpoints:b.workload.endpoints.map(e=>overrides.has(e.id)?{...overrides.get(e.id)!,id:e.id}:e)}}
+  return {a:runRequests(a,settings).metrics,b:runRequests(rightModel,{...settings,journeys:mapped}).metrics}
+ }
  const ep=a.workload.endpoints.find(e=>e.id===settings.endpointId);if(!ep)throw Error('requestEndpointMissing')
  const matches=b.workload.endpoints.filter(e=>e.method===ep.method&&e.path===ep.path),matching=matches.find(e=>e.id===ep.id)??(matches.length===1?matches[0]:undefined);if(!matching)throw Error(matches.length>1?'requestComparisonEndpointAmbiguous':'requestComparisonEndpoint')
  // Equal synthetic credentials, service complexity, duration and request identity; only architecture changes.

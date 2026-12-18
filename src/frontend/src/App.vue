@@ -56,7 +56,7 @@ watch(lang,v=>{localStorage.setItem('archforge.lang',v);document.documentElement
 watch(dark,v=>{document.documentElement.classList.toggle('dark',v);localStorage.setItem('archforge.theme',v?'dark':'light')},{immediate:true})
 const t=(k:Key)=> (lang.value==='es'?es:en)[k]??k
 const playing=ref(false),live=ref(emptyResult()),simState=ref(freshState()),speed=ref(1),traceId=ref(''),impactTarget=ref('')
-const requestLab=useRequestLab(model,speed),{mode:requestMode,playing:requestPlaying,report:requestReport,busy:requestBusy,eligibility:requestEligibility,visual:requestVisual}=requestLab
+const requestLab=useRequestLab(model,speed,t),{mode:requestMode,playing:requestPlaying,report:requestReport,busy:requestBusy,eligibility:requestEligibility,visual:requestVisual}=requestLab
 const requestCompareWorkspace=ref<Workspace|null>(null)
 provide(requestVisualKey,requestVisual)
 let lastTickStart=freshState()
@@ -142,7 +142,7 @@ function reset(){requestLab.reset();stop();hasRun.value=false;simState.value=fre
 watch(requestMode,()=>{reset();traceId.value='';impactTarget.value='';if(requestMode.value!=='continuous')prepareRequestTrace();if(model.value.nodes.length)fitAfterLoad()})
 watch(requestReport,(value,previous)=>{if(value&&!previous&&model.value.nodes.length)fitAfterLoad()})
 function openRequestComparison(){try{stop();requestCompareWorkspace.value=syncWorkspace()}catch{toast(t('invalidDocument'))}}
-const requestCompareSettings=computed(()=>({...requestLab.settings.value,mode:requestMode.value==='burst'?'burst' as const:'single' as const,...(requestMode.value==='single'?{count:1,spreadMs:0}:{})}))
+const requestCompareSettings=computed(()=>({...requestLab.settings.value,mode:requestMode.value==='continuous'?'single' as const:requestMode.value,...(requestMode.value==='single'?{count:1,spreadMs:0}:{})}))
 watch(speed,()=>{if(playing.value)arm()})
 watch(traceId,()=>refresh())
 function prepareRequestTrace(){removeSelectedElements();selected.value={type:'trace'};if(window.matchMedia('(min-width:881px)').matches)drawer.value='inspector';else drawer.value='none'}

@@ -13,3 +13,4 @@
 | 00010 | Biblioteca de arquitectura y pulido del editor | Implementado, aceptación e integración API/Docker pendientes |
 | 00011 | Ciclo de vida discreto, ida/vuelta, ráfagas, trazas, reproducción y comparación | Implementado, aceptación e integración API/Docker pendientes |
 | 00012 | Selector de velocidad previo a reproducción y ritmos 0,1×/0,25× | Implementado, aceptación pendiente |
+| 00013 | Recorridos de usuario, autenticación sintética y comercio electrónico con microservicios | Implementado, aceptación e integración API/Docker pendientes |

@@ -93,7 +93,7 @@ def main():
     call(base,member,'/api/workspace','PUT',broken,expected=400)
     assert call(base,member,'/api/workspace')==resilient
     # Frontend and API share the closed allowlist of library provenance IDs.
-    for example in ('monolith','layered','hexagonal','clean','modularMonolith','microservices','eventDriven','cqrs','cacheAside','cdnStatic','rateLimited'):
+    for example in ('monolith','layered','hexagonal','clean','modularMonolith','microservices','ecommerceMicroservices','eventDriven','cqrs','cacheAside','cdnStatic','rateLimited'):
         extended=copy.deepcopy(resilient);extended['projects'][0]['scenarios'][0]['model']['exampleId']=example
         call(base,member,'/api/workspace','PUT',extended,expected=204)
         assert call(base,member,'/api/workspace')==extended
